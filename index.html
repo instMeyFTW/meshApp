@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meshtastic Starter</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --text: #1d2330; --muted: #6b7280;
+    --accent: #0f9d58; --accent-text: #fff; --border: #e3e6eb;
+    --ok: #15803d; --err: #b91c1c; --warn: #b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111318; --card: #1b1e25; --text: #e8eaee; --muted: #9aa1ad;
+            --accent: #22c55e; --accent-text: #08130c; --border: #2a2e37;
+            --ok: #4ade80; --err: #f87171; --warn: #fbbf24; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 1100px; padding: 16px 16px 40px; background: var(--bg); color: var(--text);
+         font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  /* Two columns on wide screens (steps on the left, messages on the right); one column on phones. */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+  #historyList { display: flex; flex-direction: column; gap: 8px; min-height: 200px; max-height: 70vh; overflow-y: auto;
+                 padding: 4px 2px; }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    #historyCard { position: sticky; top: 16px; }
+    #historyList { height: calc(100vh - 150px); max-height: none; }
+  }
+  .msg { max-width: 85%; align-self: flex-start; background: var(--bg); border: 1px solid var(--border);
+         border-radius: 12px 12px 12px 4px; padding: 8px 10px; }
+  .msg.mine { align-self: flex-end; border-radius: 12px 12px 4px 12px;
+              background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+  .msg .text { white-space: pre-wrap; word-break: break-word; }
+  .msg .meta { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .msg.mine .meta { text-align: right; }
+  .msg .status.ok { color: var(--ok); } .msg .status.err { color: var(--err); }
+  .empty { color: var(--muted); font-size: 14px; text-align: center; margin: auto; padding: 24px 8px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+         background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 700; }
+  .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--border); color: var(--muted); white-space: nowrap; }
+  .pill.on { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .card.locked { opacity: .45; pointer-events: none; }
+  label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
+  input[type=text], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+         border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: none;
+           background: var(--accent); color: var(--accent-text); cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  button.big { width: 100%; padding: 14px; font-size: 17px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .warn { color: var(--warn); font-size: 13px; margin: 8px 0 0; }
+  .channel { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--border);
+             border-radius: 8px; margin-top: 8px; cursor: pointer; }
+  .channel input { width: 18px; height: 18px; margin: 0; }
+  .channel .meta { font-size: 12px; color: var(--muted); }
+  .preview { background: var(--bg); border: 1px dashed var(--border); border-radius: 8px; padding: 10px; margin: 8px 0 12px; }
+  details summary { cursor: pointer; font-weight: 600; margin-top: 12px; }
+  pre#log { margin: 8px 0 0; max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+            font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .err { color: var(--err); } .ok { color: var(--ok); } .in { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Meshtastic Starter</h1>
+  <span id="status" class="pill">Not connected</span>
+</header>
+
+<div class="layout">
+<main>
+
+<!-- STEP 1: CONNECT -->
+<section class="card" id="step1">
+  <h2><span class="num">1</span> Connect to your radio</h2>
+  <div class="row">
+    <button id="connectBtn">Connect</button>
+    <button id="disconnectBtn" class="ghost" disabled>Disconnect</button>
+  </div>
+  <details>
+    <summary>Radio not in the list?</summary>
+    <p class="hint">A radio stops showing up while it's connected to something else. Check that:</p>
+    <ul class="hint">
+      <li>the Meshtastic app on every phone nearby is closed or disconnected from it</li>
+      <li>no other app on this computer or phone is connected to it (being paired in Bluetooth settings is fine)</li>
+      <li>the radio is on, and Bluetooth is enabled in its settings (on some radios, turning on Wi-Fi turns Bluetooth off)</li>
+    </ul>
+    <p class="hint">Still missing? Some radios don't announce themselves as Meshtastic. List every Bluetooth
+      device and look for a name like <b>Meshtastic_1a2b</b>:</p>
+    <div class="row"><button id="showAllBtn" class="ghost">Show all Bluetooth devices</button></div>
+  </details>
+  <p class="hint">After you connect once, this page remembers the radio and connects by itself next time it's on and nearby.</p>
+  <p class="hint">Close the official Meshtastic app first, because a radio only allows one Bluetooth connection at a time.
+    If your phone asks for a PIN, use the one shown on the radio's screen.</p>
+  <p class="hint" id="radioInfo"></p>
+</section>
+
+<!-- STEP 2: CHANNEL -->
+<section class="card locked" id="step2">
+  <h2><span class="num">2</span> Choose a channel</h2>
+  <div id="channelList"></div>
+  <p class="warn" id="publicWarning" hidden>⚠️ This channel uses the default public key, so anyone nearby with a Meshtastic radio can read it.</p>
+
+  <details id="setupBox">
+    <summary>Set up a private class channel on this radio</summary>
+    <label for="slotInput">Slot (1–7)</label>
+    <select id="slotInput"></select>
+    <label for="nameInput">Channel name (max 11 characters)</label>
+    <input id="nameInput" type="text" maxlength="11" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="keyInput">Key (base64; everyone in class must use the same one)</label>
+    <div class="row" style="margin-top:0">
+      <input id="keyInput" class="grow" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="genKeyBtn" class="ghost" type="button">Generate</button>
+    </div>
+    <div class="row">
+      <button id="saveChannelBtn">Save to radio</button>
+    </div>
+    <p class="hint">Only one person should click Generate. Share that key with everyone else, and they should paste it in.
+      Radios can only read each other's messages if the channel name and key match exactly.</p>
+  </details>
+</section>
+
+<!-- STEP 3: SEND -->
+<section class="card locked" id="step3">
+  <h2><span class="num">3</span> Send the message</h2>
+  <div class="preview">
+    <div class="hint" style="margin:0">Message</div>
+    <div id="messagePreview"></div>
+    <div class="hint" id="sendTarget"></div>
+  </div>
+  <button id="sendBtn" class="big">Send</button>
+</section>
+
+<!-- LOG -->
+<section class="card">
+  <div class="row" style="margin-top:0; justify-content: space-between">
+    <h2 style="margin:0">Log</h2>
+    <button class="ghost" id="clearBtn" style="padding:6px 12px">Clear</button>
+  </div>
+  <pre id="log"></pre>
+</section>
+
+</main>
+
+<!-- MESSAGE HISTORY (right column) -->
+<aside class="card" id="historyCard">
+  <h2 style="margin-bottom:2px">Messages</h2>
+  <p class="hint" id="historyChannel" style="margin:0 0 8px"></p>
+  <div id="historyList"></div>
+</aside>
+</div>
+
+<script>
+/* =====================================================================
+   STUDENT SETTINGS: start here! Change these and see what happens.
+   ===================================================================== */
+const PRESET_MESSAGE     = "Hello from Room 204!";
+const CLASS_CHANNEL_NAME = "Class204";  // max 11 characters
+const CLASS_CHANNEL_SLOT = 1;           // 1-7 (slot 0 is the radio's primary channel; we leave it alone)
+const CLASS_CHANNEL_KEY  = "";          // optional: a shared base64 key. Anyone who opens this page's
+                                        // source can see it, so don't use it for anything secret.
+
+
+/* =====================================================================
+   MESHTASTIC BLUETOOTH ADDRESSES
+   Every Meshtastic radio has one service with three characteristics:
+     toRadio   - we WRITE messages here
+     fromRadio - we READ the radio's replies here (keep reading until it's empty)
+     fromNum   - NOTIFIES us when fromRadio has something new
+   ===================================================================== */
+const SERVICE_UUID    = "6ba1b218-15a8-461f-9fa8-5dcae273eafd";
+const TORADIO_UUID    = "f75c76d2-129e-4dad-a1dd-7866124401e7";
+const FROMRADIO_UUID  = "2c55e69e-4993-11ed-b878-0242ac120002";
+const FROMNUM_UUID    = "ed9da18c-a800-4f66-a670-aa7547e34453";
+
+/* PROTO-BEGIN */
+/* =====================================================================
+   PROTOBUF HELPERS
+   Meshtastic messages use "Protocol Buffers": every value is written as
+     [field number + type tag] [the value]
+   and a message is just its fields placed one after another.
+   A message can contain another message, like boxes inside boxes.
+   ===================================================================== */
+
+// Numbers are stored as "varints": 7 bits per byte, and the top bit means "more bytes follow".
+function varint(n) {
+  const out = [];
+  while (n > 127) {
+    out.push((n % 128) | 0x80);
+    n = Math.floor(n / 128);
+  }
+  out.push(n);
+  return out;
+}
+
+// Each field starts with a tag: (field number × 8) + wire type.
+// Wire types: 0 = varint, 2 = length-delimited (bytes/text/messages), 5 = fixed 4 bytes.
+function tag(field, wireType) { return varint(field * 8 + wireType); }
+
+function uintField(field, n)  { return [...tag(field, 0), ...varint(n)]; }
+function boolField(field, b)  { return uintField(field, b ? 1 : 0); }
+function fixed32Field(field, n) {
+  return [...tag(field, 5), n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
+}
+function bytesField(field, bytes)  { return [...tag(field, 2), ...varint(bytes.length), ...bytes]; }
+function stringField(field, text)  { return bytesField(field, new TextEncoder().encode(text)); }
+
+// A message is its fields stuck together.
+function message(...fields) { return Uint8Array.from(fields.flat()); }
+
+/* ---------------------------------------------------------------------
+   Reading protobufs back. decode() returns { fieldNumber: [values...] }.
+   Numbers stay numbers; bytes/text/sub-messages stay as raw bytes
+   (call decode() on them again to open the inner box).
+   --------------------------------------------------------------------- */
+function decode(buf) {
+  const fields = {};
+  let pos = 0;
+  const readVarint = () => {
+    let result = 0, mult = 1, b;
+    do { b = buf[pos++]; result += (b & 0x7f) * mult; mult *= 128; } while (b & 0x80);
+    return result;
+  };
+  while (pos < buf.length) {
+    const key = readVarint();
+    const field = Math.floor(key / 8), wire = key % 8;
+    let value;
+    if (wire === 0) value = readVarint();
+    else if (wire === 2) { const len = readVarint(); value = buf.slice(pos, pos + len); pos += len; }
+    else if (wire === 5) { value = (buf[pos] | buf[pos + 1] << 8 | buf[pos + 2] << 16 | buf[pos + 3] << 24) >>> 0; pos += 4; }
+    else if (wire === 1) { value = buf.slice(pos, pos + 8); pos += 8; }
+    else throw new Error("Unsupported wire type " + wire);
+    (fields[field] ??= []).push(value);
+  }
+  return fields;
+}
+const first = (fields, n) => fields[n]?.[0];
+
+
+/* =====================================================================
+   MESSAGE BUILDERS
+   The comments name the official Meshtastic fields (from mesh.proto,
+   channel.proto and admin.proto) so you can look them up.
+   ===================================================================== */
+const BROADCAST         = 0xFFFFFFFF; // "to everyone on the channel"
+const PORT_TEXT_MESSAGE = 1;          // PortNum.TEXT_MESSAGE_APP
+const PORT_NODEINFO     = 4;          // PortNum.NODEINFO_APP (a radio announcing its name)
+const PORT_ROUTING      = 5;          // PortNum.ROUTING_APP (delivery reports)
+const PORT_ADMIN        = 6;          // PortNum.ADMIN_APP (change radio settings)
+const ROLE_SECONDARY    = 2;          // Channel.Role.SECONDARY
+const HOP_LIMIT         = 3;          // how many times other radios may relay the message
+
+function randomId() { return crypto.getRandomValues(new Uint32Array(1))[0] || 1; }
+
+// "Hello" → ToRadio { packet: MeshPacket { to, channel, decoded: Data { portnum, payload } } }
+function buildTextMessage(text, channelIndex, id) {
+  const data = message(
+    uintField(1, PORT_TEXT_MESSAGE),               // Data.portnum
+    bytesField(2, new TextEncoder().encode(text))  // Data.payload (the text itself)
+  );
+  const packet = message(
+    fixed32Field(2, BROADCAST),                    // MeshPacket.to
+    uintField(3, channelIndex),                    // MeshPacket.channel (which slot)
+    bytesField(4, data),                           // MeshPacket.decoded
+    fixed32Field(6, id),                           // MeshPacket.id
+    uintField(9, HOP_LIMIT),                       // MeshPacket.hop_limit
+    boolField(10, true)                            // MeshPacket.want_ack
+  );
+  return message(bytesField(1, packet));           // ToRadio.packet
+}
+
+// Ask the radio to send us its settings. It answers with a stream of FromRadio packets.
+function buildWantConfig(nonce) {
+  return message(uintField(3, nonce));             // ToRadio.want_config_id
+}
+
+// Save a channel to our own radio: an AdminMessage sent to ourselves.
+function buildSetChannel(myNodeNum, slot, name, psk, id) {
+  const settings = message(
+    bytesField(2, psk),                            // ChannelSettings.psk (the key)
+    stringField(3, name)                           // ChannelSettings.name
+  );
+  const channel = message(
+    uintField(1, slot),                            // Channel.index
+    bytesField(2, settings),                       // Channel.settings
+    uintField(3, ROLE_SECONDARY)                   // Channel.role
+  );
+  const admin = message(bytesField(33, channel));  // AdminMessage.set_channel
+  const data = message(
+    uintField(1, PORT_ADMIN),                      // Data.portnum
+    bytesField(2, admin),                          // Data.payload
+    boolField(3, true)                             // Data.want_response
+  );
+  const packet = message(
+    fixed32Field(2, myNodeNum),                    // MeshPacket.to (our own radio)
+    uintField(3, 0),                               // MeshPacket.channel
+    bytesField(4, data),                           // MeshPacket.decoded
+    fixed32Field(6, id),                           // MeshPacket.id
+    boolField(10, true)                            // MeshPacket.want_ack
+  );
+  return message(bytesField(1, packet));           // ToRadio.packet
+}
+/* PROTO-END */
+
+
+/* =====================================================================
+   APP STATE
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+let device = null;
+let chars = {};                 // { toRadio, fromRadio, fromNum }
+let myNodeNum = null;
+let channels = [];              // [{ index, name, role, pskLength }]
+let selectedSlot = null;
+let configNonce = null;
+let configDone = false;
+const pending = new Map();      // packet id → { label, entry } for what we sent (to match delivery reports)
+const nodeNames = {};           // node number → name, learned as other radios announce themselves
+
+
+/* =====================================================================
+   STEP 1: CONNECT
+   ===================================================================== */
+let connecting = false;         // true while a connection attempt is running
+let wasReady = false;           // true once the current radio finished connecting
+let userDisconnected = false;   // true when the Disconnect button was pressed
+
+// The Connect button: the browser shows a list of nearby Meshtastic radios to choose from.
+// Only devices that advertise the Meshtastic service are listed.
+$("connectBtn").onclick = () => pickRadio({ filters: [{ services: [SERVICE_UUID] }] });
+
+// Fallback: list every Bluetooth device nearby. Some radios don't include the Meshtastic
+// service in their advertisement, so they only show up here (look for a name like "Meshtastic_1a2b").
+$("showAllBtn").onclick = () => pickRadio({ acceptAllDevices: true, optionalServices: [SERVICE_UUID] });
+
+async function pickRadio(options) {
+  if (!navigator.bluetooth) {
+    logNoBluetooth();
+    return;
+  }
+  if (connecting || device?.gatt?.connected) return log("Disconnect from the current radio first.", "err");
+  stopAutoDetect();
+  let picked;
+  try {
+    picked = await navigator.bluetooth.requestDevice(options);
+  } catch (e) {
+    log(e.name === "NotFoundError" ? "No radio chosen." : "Couldn't open the radio list: " + e.message,
+        e.name === "NotFoundError" ? undefined : "err");
+    return;
+  }
+  await connectTo(picked);
+}
+
+async function connectTo(d) {
+  if (connecting || device?.gatt?.connected) return;
+  connecting = true;
+  device = d;
+  wasReady = false;
+  userDisconnected = false;
+  device.ongattserverdisconnected = onDisconnected;
+  $("connectBtn").disabled = true;
+  try {
+    setStatus("Connecting…");
+    log(`Connecting to ${device.name || "radio"}…`);
+
+    const server  = await withTimeout(device.gatt.connect(), 20000, "The radio didn't answer. Is it on and nearby?");
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    chars.toRadio   = await service.getCharacteristic(TORADIO_UUID);
+    chars.fromRadio = await service.getCharacteristic(FROMRADIO_UUID);
+    chars.fromNum   = await service.getCharacteristic(FROMNUM_UUID);
+
+    // When the radio says "I have news", read everything it has.
+    await chars.fromNum.startNotifications();
+    chars.fromNum.addEventListener("characteristicvaluechanged", () => drainFromRadio());
+
+    await loadRadioConfig();
+    wasReady = true;
+    setStatus(device.name || "Connected", true);
+    $("disconnectBtn").disabled = false;
+    $("step2").classList.remove("locked");
+    renderChannels();
+    log("Ready! Pick a channel in step 2.", "ok");
+  } catch (e) {
+    if (e.name === "NotFoundError") {
+      log(`${device.name || "That device"} isn't a Meshtastic radio, or its Bluetooth is turned off in the radio's settings.`, "err");
+    } else {
+      log("Connection failed: " + e.message, "err");
+    }
+    device?.gatt?.disconnect();   // also cancels a connect that is still trying
+    resetState();
+  } finally {
+    connecting = false;
+  }
+}
+
+$("disconnectBtn").onclick = () => {
+  userDisconnected = true;
+  if (device?.gatt?.connected) device.gatt.disconnect();
+};
+
+function onDisconnected() {
+  if (!wasReady) return;   // a failed attempt: connectTo() reports it and cleans up
+  log("Disconnected.");
+  const lostRadio = wasReady && !userDisconnected;
+  wasReady = false;
+  resetState();
+  // The radio dropped out by itself (restarted, out of range, battery). Watch for it to come back.
+  if (lostRadio) autoDetect();
+}
+
+
+/* =====================================================================
+   AUTO-DETECT
+   The browser only lets the page scan for NEW radios after a click (the
+   Connect button). But radios you picked before are remembered, so when
+   the page opens we listen for one of them, and connect once it's nearby.
+   ===================================================================== */
+let autoDetectAbort = null;
+
+async function autoDetect() {
+  stopAutoDetect();
+  if (!navigator.bluetooth) return;
+  if (!navigator.bluetooth.getDevices) {
+    log("Click Connect to pick your radio. (This browser can't remember radios, so you'll pick it each time.)");
+    return;
+  }
+  try {
+    if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) {
+      log("Bluetooth seems to be off or missing. Turn it on, then reload the page.", "err");
+      return;
+    }
+    const known = await navigator.bluetooth.getDevices();
+    if (known.length === 0) {
+      log("Click Connect to pick your radio. Next time, this page will find it automatically.");
+      return;
+    }
+    if (connecting || device?.gatt?.connected) return;
+
+    const names = known.map(d => d.name || "radio").join(", ");
+    const canWatch = known.some(d => d.watchAdvertisements);
+    if (!canWatch) {
+      // We can't listen for the radio, so just try the one used most recently.
+      log(`Trying ${known[0].name || "your radio"}…`);
+      return connectTo(known[0]);
+    }
+
+    autoDetectAbort = new AbortController();
+    const { signal } = autoDetectAbort;
+    setStatus("Looking for radio…");
+    log(`Looking for ${names}. Turn the radio on and bring it close, or click Connect to pick another one.`);
+    for (const d of known) {
+      if (!d.watchAdvertisements) continue;
+      // The radio sends out a short "I'm here" signal (an advertisement) every second or so.
+      d.addEventListener("advertisementreceived", () => {
+        log(`Found ${d.name || "your radio"} nearby.`, "ok");
+        stopAutoDetect();
+        connectTo(d);
+      }, { once: true, signal });
+      d.watchAdvertisements({ signal }).catch(() => {});
+    }
+  } catch (e) {
+    log("Couldn't look for remembered radios: " + e.message, "err");
+  }
+}
+
+function stopAutoDetect() {
+  if (!autoDetectAbort) return;
+  autoDetectAbort.abort();
+  autoDetectAbort = null;
+  if (!connecting && !device?.gatt?.connected) setStatus("Not connected");
+}
+
+function resetState() {
+  chars = {}; myNodeNum = null; channels = []; selectedSlot = null; configDone = false;
+  setStatus("Not connected");
+  $("connectBtn").disabled = false;
+  $("disconnectBtn").disabled = true;
+  $("radioInfo").textContent = "";
+  $("channelList").textContent = "";
+  $("step2").classList.add("locked");
+  $("step3").classList.add("locked");
+  renderHistory();
+}
+
+// The startup handshake: ask for config, then read until the radio says "config complete".
+async function loadRadioConfig() {
+  configNonce = 69420; // special value: "settings only, skip the list of other nodes" (faster)
+  configDone = false;
+  packetsReceived = 0;
+  log("Connected. Asking the radio for its settings…");
+  await writeToRadio(buildWantConfig(configNonce));
+  const deadline = Date.now() + 15000;
+  while (!configDone && Date.now() < deadline) {
+    await drainFromRadio();
+    if (!configDone) await sleep(150);
+  }
+  if (!configDone) {
+    const got = `got ${packetsReceived} packet(s), ${channels.filter(Boolean).length} channel(s), ` +
+                `radio ID ${myNodeNum === null ? "missing" : "received"}`;
+    throw new Error(packetsReceived === 0
+      ? "The radio didn't answer the settings request. Turn the radio off and on, then try again."
+      : `The radio stopped partway through sending its settings (${got}). Try reconnecting.`);
+  }
+  log(`Got the radio's settings (${channels.filter(c => c && c.role !== 0).length} active channel(s)).`, "ok");
+}
+
+
+/* =====================================================================
+   TALKING TO THE RADIO
+   ===================================================================== */
+async function writeToRadio(bytes) {
+  const c = chars.toRadio;
+  if (c.writeValueWithResponse) return c.writeValueWithResponse(bytes);
+  return c.writeValue(bytes);
+}
+
+// Read fromRadio over and over until it comes back empty.
+let draining = false, drainAgain = false;
+async function drainFromRadio() {
+  if (draining) { drainAgain = true; return; }
+  draining = true;
+  try {
+    do {
+      drainAgain = false;
+      while (chars.fromRadio) {
+        const dv = await chars.fromRadio.readValue();
+        if (dv.byteLength === 0) break;
+        handleFromRadio(new Uint8Array(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength)));
+      }
+    } while (drainAgain);
+  } catch (e) {
+    if (device?.gatt?.connected) log("Read error: " + e.message, "err");
+  } finally {
+    draining = false;
+  }
+}
+
+// One FromRadio packet can hold different things. Its field number tells us which.
+let packetsReceived = 0;
+function handleFromRadio(bytes) {
+  packetsReceived++;
+  const f = decode(bytes);
+
+  if (f[3]) {                                       // FromRadio.my_info
+    myNodeNum = first(decode(f[3][0]), 1);          // MyNodeInfo.my_node_num
+    $("radioInfo").textContent = "Radio ID: !" + myNodeNum.toString(16).padStart(8, "0");
+  }
+  if (f[10]) {                                      // FromRadio.channel
+    const ch = decode(f[10][0]);
+    const settings = ch[2] ? decode(ch[2][0]) : {};
+    const index = first(ch, 1) ?? 0;
+    channels[index] = {
+      index,
+      role: first(ch, 3) ?? 0,                      // 0 disabled, 1 primary, 2 secondary
+      name: settings[3] ? new TextDecoder().decode(settings[3][0]) : "",
+      pskLength: settings[2] ? settings[2][0].length : 0,
+    };
+  }
+  if (f[7] && first(f, 7) === configNonce) {        // FromRadio.config_complete_id
+    configDone = true;
+  }
+  if (f[8]) log("The radio restarted.", "err");     // FromRadio.rebooted
+  if (f[2]) handleMeshPacket(decode(f[2][0]));      // FromRadio.packet
+}
+
+function handleMeshPacket(p) {
+  if (!p[4]) return;                                // only look at packets the radio has decrypted
+  const data = decode(p[4][0]);
+  const port = first(data, 1);
+
+  const fromNum = first(p, 1) ?? 0;                 // MeshPacket.from
+
+  // Text messages from other radios: add them to that channel's history.
+  if (port === PORT_TEXT_MESSAGE) {
+    const slot = first(p, 3) ?? 0;                  // MeshPacket.channel
+    const text = new TextDecoder().decode(first(data, 2) ?? new Uint8Array());
+    const rxTime = first(p, 7);                     // MeshPacket.rx_time (seconds), when the radio heard it
+    addToHistory(slot, { from: fromNum, fromName: nodeNames[fromNum], text,
+                         time: rxTime ? rxTime * 1000 : Date.now(), mine: false });
+    log(`📩 ${nodeLabel(fromNum)} on slot ${slot}: ${text}`, "in");
+  }
+
+  // Radios announce their names now and then. Remember them so messages show a name, not just an ID.
+  if (port === PORT_NODEINFO) {
+    const user = decode(first(data, 2) ?? new Uint8Array());
+    const name = user[2] ? new TextDecoder().decode(user[2][0]) : "";   // User.long_name
+    if (name && nodeNames[fromNum] !== name) {
+      nodeNames[fromNum] = name;
+      renderHistory();
+    }
+  }
+
+  // Delivery reports tell us what happened to something we sent.
+  if (port === PORT_ROUTING) {
+    const requestId = first(data, 6);               // Data.request_id
+    const what = pending.get(requestId);
+    if (!what) return;
+    pending.delete(requestId);
+    const routing = decode(first(data, 2) ?? new Uint8Array());
+    const err = first(routing, 3) ?? 0;             // Routing.error_reason
+    const reason = ROUTING_ERRORS[err] || "error " + err;
+    if (err === 0) log(`✓ ${what.label}: confirmed`, "ok");
+    else log(`✗ ${what.label}: ${reason}`, "err");
+    if (what.entry) setHistoryStatus(what.entry, err === 0 ? "ok" : "err", err === 0 ? "" : reason);
+  }
+}
+
+function nodeLabel(num, fallbackName) {
+  return nodeNames[num] || fallbackName || "!" + num.toString(16).padStart(8, "0");
+}
+
+const ROUTING_ERRORS = {
+  1: "no route", 3: "timed out",
+  5: "no other radio heard it (is another radio on this channel and in range?)",
+  6: "that channel slot isn't set up", 7: "message too long",
+  9: "radio is resting (duty-cycle limit), try again later",
+  32: "the radio rejected the request", 33: "not authorized",
+};
+
+
+/* =====================================================================
+   STEP 2: CHANNELS
+   ===================================================================== */
+function describeKey(len) {
+  if (len === 0) return "no encryption";
+  if (len === 1) return "default key (public)";
+  return `private key (AES-${len * 8})`;
+}
+
+function renderChannels() {
+  const list = $("channelList");
+  list.textContent = "";
+  const active = channels.filter(c => c && c.role !== 0);
+
+  if (selectedSlot === null || !active.some(c => c.index === selectedSlot)) {
+    // Prefer a secondary channel (likely your class channel); fall back to the primary.
+    selectedSlot = (active.find(c => c.role === 2) ?? active[0])?.index ?? null;
+  }
+
+  for (const c of active) {
+    const row = document.createElement("label");
+    row.className = "channel";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "channel";
+    radio.checked = c.index === selectedSlot;
+    radio.onchange = () => { selectedSlot = c.index; updateSendCard(); };
+    const text = document.createElement("div");
+    const name = document.createElement("div");
+    name.textContent = channelLabel(c);
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `Slot ${c.index} · ${c.role === 1 ? "primary" : "secondary"} · ${describeKey(c.pskLength)}`;
+    text.append(name, meta);
+    row.append(radio, text);
+    list.appendChild(row);
+  }
+  updateSendCard();
+}
+
+// Fill the setup form with the settings from the top of the file.
+for (let i = 1; i <= 7; i++) {
+  const o = document.createElement("option");
+  o.value = i; o.textContent = "Slot " + i;
+  $("slotInput").appendChild(o);
+}
+$("slotInput").value = CLASS_CHANNEL_SLOT;
+$("nameInput").value = CLASS_CHANNEL_NAME;
+$("keyInput").value  = CLASS_CHANNEL_KEY;
+
+$("genKeyBtn").onclick = () => {
+  const key = crypto.getRandomValues(new Uint8Array(32));   // 32 random bytes = AES-256
+  $("keyInput").value = btoa(String.fromCharCode(...key));
+  log("New key generated. Share it with everyone who should be on this channel.");
+};
+
+$("saveChannelBtn").onclick = async () => {
+  const slot = Number($("slotInput").value);
+  const name = $("nameInput").value.trim();
+  let psk;
+  try {
+    psk = Uint8Array.from(atob($("keyInput").value.trim()), ch => ch.charCodeAt(0));
+  } catch { psk = null; }
+
+  if (!name) return log("Give the channel a name.", "err");
+  if (new TextEncoder().encode(name).length > 11) return log("Channel names can be at most 11 characters.", "err");
+  if (!psk || (psk.length !== 16 && psk.length !== 32)) {
+    return log("The key must be base64 for 16 or 32 bytes. Click Generate to make one.", "err");
+  }
+  if (myNodeNum === null) return log("Not connected to a radio.", "err");
+
+  try {
+    const id = randomId();
+    pending.set(id, { label: `Save channel "${name}" to slot ${slot}` });
+    await writeToRadio(buildSetChannel(myNodeNum, slot, name, psk, id));
+    channels[slot] = { index: slot, role: ROLE_SECONDARY, name, pskLength: psk.length };
+    selectedSlot = slot;
+    renderChannels();
+    log(`Saved "${name}" to slot ${slot}.`, "ok");
+    $("setupBox").open = false;
+  } catch (e) {
+    log("Couldn't save the channel: " + e.message, "err");
+  }
+};
+
+
+/* =====================================================================
+   STEP 3: SEND
+   ===================================================================== */
+$("messagePreview").textContent = PRESET_MESSAGE;
+
+function updateSendCard() {
+  const c = channels[selectedSlot];
+  $("publicWarning").hidden = !(c && c.pskLength <= 1);
+  if (c) {
+    $("step3").classList.remove("locked");
+    $("sendTarget").textContent = `To: ${channelLabel(c)} (slot ${c.index})`;
+  } else {
+    $("step3").classList.add("locked");
+    $("sendTarget").textContent = "Pick a channel in step 2.";
+  }
+  renderHistory();
+}
+
+$("sendBtn").onclick = async () => {
+  if (selectedSlot === null) return;
+  const btn = $("sendBtn");
+  btn.disabled = true;
+  const entry = addToHistory(selectedSlot, { from: myNodeNum, text: PRESET_MESSAGE, time: Date.now(),
+                                             mine: true, status: "sending" });
+  try {
+    const id = randomId();
+    pending.set(id, { label: `"${PRESET_MESSAGE}"`, entry });
+    await writeToRadio(buildTextMessage(PRESET_MESSAGE, selectedSlot, id));
+    log(`📤 Sent on slot ${selectedSlot}: ${PRESET_MESSAGE}`, "ok");
+  } catch (e) {
+    log("Send failed: " + e.message, "err");
+    setHistoryStatus(entry, "err", e.message);
+  } finally {
+    setTimeout(() => (btn.disabled = false), 1000); // short pause so nobody floods the mesh
+  }
+};
+
+
+/* =====================================================================
+   MESSAGE HISTORY (the right-hand column)
+   The radio doesn't keep old messages for us, so the page saves every
+   message it sends or receives in the browser's localStorage. Each
+   radio + channel gets its own list, so it's still there after a reload.
+   ===================================================================== */
+const HISTORY_LIMIT = 200;        // keep the newest 200 messages per channel
+const historyCache = new Map();   // storage key → list of messages
+
+function historyKey(slot) {
+  return `meshApp.history.${myNodeNum}.${slot}.${channels[slot]?.name ?? ""}`;
+}
+
+function loadHistory(slot) {
+  const key = historyKey(slot);
+  if (!historyCache.has(key)) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(key)) || []; } catch {}
+    historyCache.set(key, list);
+  }
+  return historyCache.get(key);
+}
+
+function saveHistory(slot) {
+  try { localStorage.setItem(historyKey(slot), JSON.stringify(loadHistory(slot))); } catch {}
+}
+
+// entry: { from, fromName, text, time, mine, status, error }
+function addToHistory(slot, entry) {
+  entry.slot = slot;
+  const list = loadHistory(slot);
+  list.push(entry);
+  if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
+  saveHistory(slot);
+  if (slot === selectedSlot) renderHistory();
+  return entry;
+}
+
+function setHistoryStatus(entry, status, error) {
+  entry.status = status;
+  entry.error = error || undefined;
+  saveHistory(entry.slot);
+  if (entry.slot === selectedSlot) renderHistory();
+}
+
+const STATUS_TEXT = { sending: "sending…", ok: "✓ delivered", err: "✗ not delivered", unknown: "no delivery report" };
+
+function renderHistory() {
+  const box = $("historyList");
+  box.textContent = "";
+  const c = channels[selectedSlot];
+  $("historyChannel").textContent = c ? `${channelLabel(c)} · slot ${c.index}` : "";
+
+  const empty = (text) => {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = text;
+    box.appendChild(p);
+  };
+  if (myNodeNum === null) return empty("Connect to a radio to see messages.");
+  if (!c) return empty("Pick a channel to see its messages.");
+
+  const list = loadHistory(c.index);
+  if (list.length === 0) {
+    return empty("No messages on this channel yet. Messages you send or receive while this page is open show up here.");
+  }
+
+  for (const m of list) {
+    const bubble = document.createElement("div");
+    bubble.className = "msg" + (m.mine ? " mine" : "");
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${m.mine ? "You" : nodeLabel(m.from, m.fromName)} · ${formatTime(m.time)}`;
+    if (m.mine && m.status) {
+      // A message still "sending" after 2 minutes never got a delivery report (e.g. the page was reloaded).
+      const state = m.status === "sending" && Date.now() - m.time > 120000 ? "unknown" : m.status;
+      const status = document.createElement("span");
+      status.className = "status " + state;
+      status.textContent = " · " + STATUS_TEXT[state];
+      if (m.error) status.title = m.error;
+      meta.appendChild(status);
+    }
+    const text = document.createElement("div");
+    text.className = "text";
+    text.textContent = m.text;
+    bubble.append(meta, text);
+    box.appendChild(bubble);
+  }
+  box.scrollTop = box.scrollHeight;   // jump to the newest message
+}
+
+// "14:05" for today, "Mon 14:05" for older messages.
+function formatTime(ms) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " + time;
+}
+
+
+/* =====================================================================
+   LITTLE HELPERS
+   ===================================================================== */
+function channelLabel(c) {
+  return c.name || (c.role === 1 ? "Primary (default)" : "(unnamed)");
+}
+function log(msg, cls) {
+  const line = document.createElement("div");
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  if (cls) line.className = cls;
+  $("log").prepend(line);
+}
+function setStatus(text, on) {
+  $("status").textContent = text;
+  $("status").classList.toggle("on", !!on);
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// Give up on a promise that takes too long.
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+$("clearBtn").onclick = () => ($("log").textContent = "");
+
+// Explain why Bluetooth is missing, and what to do about it.
+function logNoBluetooth() {
+  if (navigator.brave) {
+    // Brave can do Web Bluetooth, but turns it off by default.
+    log("Brave has Bluetooth for web pages turned off. To turn it on: open brave://flags, search for " +
+        "\"Web Bluetooth\", set it to Enabled, click Relaunch, then reload this page. Or use Chrome or Edge.", "err");
+  } else if (!window.isSecureContext) {
+    log("Bluetooth only works on secure pages. Open this page from an https:// address or from http://localhost.", "err");
+  } else {
+    log("This browser can't use Bluetooth. iPhone: open this page in Bluefy. Android/computer: use Chrome or Edge.", "err");
+  }
+}
+
+renderHistory();
+
+if (!navigator.bluetooth) {
+  logNoBluetooth();
+} else {
+  autoDetect();   // look for a radio picked on an earlier visit
+}
+</script>
+</body>
+</html>
