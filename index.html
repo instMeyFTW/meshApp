@@ -46,12 +46,15 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
   .card.locked { opacity: .45; pointer-events: none; }
   label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
-  .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
-  @media (max-width: 500px) { .fields { grid-template-columns: minmax(0, 1fr); } }
-  .checks { display: flex; gap: 20px; margin-top: 12px; }
-  .checks label { display: flex; align-items: center; gap: 6px; margin: 0; }
-  .checks input { width: 18px; height: 18px; margin: 0; }
-  input[type=text], input[type=password], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+  .switch { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; cursor: pointer; }
+  .switch input { appearance: none; flex: none; width: 44px; height: 24px; margin: 0; border-radius: 999px;
+                  background: var(--border); position: relative; cursor: pointer; transition: background .15s; }
+  .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+                         border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked { background: var(--accent); }
+  .switch input:checked::after { transform: translateX(20px); }
+  .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type=text], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
          border: 1px solid var(--border); background: var(--bg); color: var(--text); }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
@@ -110,28 +113,10 @@
 
 <!-- STEP 1b: MQTT -->
 <section class="card" id="mqttCard">
-  <h2><span class="num">1b</span> MQTT (optional) <span id="mqttStatus" class="pill" style="margin-left:auto">Not connected</span></h2>
-  <p class="hint" style="margin-top:0">MQTT carries messages over the internet, so this page can reach a channel even
-    without a radio nearby. Radios with an internet connection that share the channel (same name and key) pass the
-    messages on to the mesh. Messages go out under your radio's node ID, so a message sent both ways counts as one.</p>
-  <div class="fields">
-    <div><label for="mqttNodeId">Node ID</label><input id="mqttNodeId" type="text" placeholder="!1234abcd" autocomplete="off" spellcheck="false"></div>
-    <div></div>
-    <div><label for="mqttUrl">Server (wss://)</label><input id="mqttUrl" type="text" autocomplete="off" spellcheck="false"></div>
-    <div><label for="mqttRoot">Root topic</label><input id="mqttRoot" type="text" autocomplete="off" spellcheck="false"></div>
-    <div><label for="mqttUser">Username</label><input id="mqttUser" type="text" autocomplete="off" spellcheck="false"></div>
-    <div><label for="mqttPass">Password</label><input id="mqttPass" type="password" autocomplete="off"></div>
-    <div><label for="mqttChannel">Channel name</label><input id="mqttChannel" type="text" autocomplete="off" spellcheck="false"></div>
-    <div><label for="mqttKey">Channel key (base64)</label><input id="mqttKey" type="text" autocomplete="off" spellcheck="false"></div>
-  </div>
-  <div class="checks">
-    <label><input id="mqttRx" type="checkbox" checked> Receive</label>
-    <label><input id="mqttTx" type="checkbox" checked> Send</label>
-  </div>
-  <div class="row">
-    <button id="mqttConnectBtn">Connect MQTT</button>
-    <button id="mqttDisconnectBtn" class="ghost" disabled>Disconnect</button>
-  </div>
+  <h2><span class="num">1b</span> MQTT <span id="mqttStatus" class="pill" style="margin-left:auto">Off</span></h2>
+  <label class="switch"><input id="mqttToggle" type="checkbox" role="switch"> Also send and receive over the internet</label>
+  <p class="hint">Messages go out under your radio's node ID, so a message sent both ways counts as one.
+    Radios with an internet connection on the same channel pass them on to the mesh.</p>
   <p class="hint" id="mqttInfo"></p>
 </section>
 
@@ -208,7 +193,6 @@ const MQTT_PASS     = "large4cats";
 const MQTT_ROOT     = "msh/US";         // start of every topic; radios use msh/<region>
 const MQTT_CHANNEL  = "SENG3240";       // channel name, max 11 characters
 const MQTT_KEY      = "/lUmI6wPrYPjwzvhaUgip7yiVLI939xy4tAcXwGlANQ=";   // the class channel's key ("AQ==" = public default)
-// The page remembers what you type in step 1b. To go back to a value set here, empty that field and reload.
 
 
 /* =====================================================================
@@ -673,9 +657,15 @@ function handleFromRadio(bytes) {
     myNodeNum = first(decode(f[3][0]), 1);          // MyNodeInfo.my_node_num
     const radioId = "!" + myNodeNum.toString(16).padStart(8, "0");
     $("radioInfo").textContent = "Radio ID: " + radioId;
-    if (!$("mqttNodeId").value.trim()) {            // MQTT messages go out under the radio's ID
-      $("mqttNodeId").value = radioId;
-      saveMqttForm();
+    rememberRadio(myNodeNum);                       // MQTT messages go out under this ID, even without the radio
+  }
+  if (f[4]) {                                       // FromRadio.node_info (the radio sends its own at startup)
+    const node = decode(f[4][0]);
+    const user = node[2] ? decode(node[2][0]) : {}; // NodeInfo.user
+    const text = (n) => user[n] ? new TextDecoder().decode(user[n][0]) : "";
+    if (first(node, 1) === myNodeNum && text(2)) {  // NodeInfo.num
+      rememberRadio(myNodeNum, { long: text(2), short: text(3) });   // User.long_name, User.short_name
+      renderHistory();
     }
   }
   if (f[10]) {                                      // FromRadio.channel
@@ -844,8 +834,8 @@ $("saveChannelBtn").onclick = async () => {
 /* =====================================================================
    STEP 3: SEND
    The message goes out every way that's connected: over the radio, and
-   over MQTT (if "Send" is ticked in step 1b). Both copies have the same
-   sender and packet id, so radios treat them as one message.
+   over MQTT if it's on. Both copies have the same sender and packet id,
+   so radios treat them as one message.
    ===================================================================== */
 const MAX_TEXT_BYTES = 233;       // the most text one Meshtastic packet can carry
 let sendCooling = false;
@@ -856,7 +846,7 @@ $("messagePreview").textContent = PRESET_MESSAGE;
 function sendPaths() {
   return {
     radio: channels[selectedSlot] ?? null,
-    mqtt: mqttReady && $("mqttTx").checked,
+    mqtt: mqttReady && !!mqttSenderNum(),
   };
 }
 
@@ -869,9 +859,9 @@ function updateSendCard() {
   if (radio) targets.push(`${channelLabel(radio)} (slot ${radio.index})`);
   if (mqtt) targets.push(`${mqttCfg.channel} on MQTT`);
   $("sendTarget").textContent = targets.length ? "To: " + targets.join(" + ")
-    : mqttReady ? "Tick \"Send\" in step 1b to send over MQTT, or connect a radio."
-    : myNodeNum !== null ? "Pick a channel in step 2, or connect MQTT in step 1b."
-    : "Connect a radio in step 1, or MQTT in step 1b.";
+    : mqttReady ? "Connect your radio once, so MQTT messages can go out under its node ID."
+    : myNodeNum !== null ? "Pick a channel in step 2, or turn on MQTT in step 1b."
+    : "Connect a radio in step 1, or turn on MQTT in step 1b.";
   $("sendBtn").disabled = sendCooling || targets.length === 0;
   renderMqttInfo();
   renderHistory();
@@ -919,7 +909,7 @@ async function sendOverRadio(text, slot, id, entry) {
 
 
 /* =====================================================================
-   STEP 1b: MQTT
+   STEP 1b: MQTT (settings at the top of the file)
    Over MQTT the page speaks for your radio: it does what the radio would
    do, under the radio's node ID. It encrypts each message with the
    channel key, wraps it in a "ServiceEnvelope", and publishes it to
@@ -928,8 +918,6 @@ async function sendOverRadio(text, slot, id, entry) {
    between MQTT and the LoRa mesh.
    ===================================================================== */
 const MQTT_KEEPALIVE = 60;        // seconds; we "ping" the server so it knows we're still here
-const MQTT_FIELDS = ["mqttUrl", "mqttRoot", "mqttUser", "mqttPass", "mqttChannel", "mqttKey"];   // locked while connected
-const MQTT_SAVED = ["mqttNodeId", ...MQTT_FIELDS];
 // Meshtastic's default channel key. A one-byte key like "AQ==" (1) is shorthand for it.
 const DEFAULT_PSK = [0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59, 0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01];
 
@@ -937,19 +925,31 @@ let mqttCfg = null;               // the settings we're connected (or connecting
 let mqttKeyBytes = null;
 let mqttSocket = null, mqttReady = false, mqttPingTimer = null, mqttRetryTimer = null, mqttFailures = 0;
 
-function readMqttForm() {
-  return {
-    url: $("mqttUrl").value.trim(), user: $("mqttUser").value.trim(), pass: $("mqttPass").value,
-    root: $("mqttRoot").value.trim().replace(/\/+$/, ""), channel: $("mqttChannel").value.trim(),
-    key: $("mqttKey").value.trim(),
-  };
-}
+const mqttSettings = () => ({ url: MQTT_URL, user: MQTT_USER, pass: MQTT_PASS,
+                              root: MQTT_ROOT.replace(/\/+$/, ""), channel: MQTT_CHANNEL, key: MQTT_KEY });
 
-// The node number MQTT messages are sent as: the Node ID field ("!1234abcd"), or 0 if it isn't valid.
-function mqttSenderNum() {
-  const hex = $("mqttNodeId").value.trim().replace(/^(!|0x)/i, "");
-  return /^[0-9a-f]{1,8}$/i.test(hex) ? parseInt(hex, 16) >>> 0 : 0;
+// MQTT messages are sent as your radio. The page remembers its node number and names, so this
+// works without the radio too, once it has connected one time. 0 = no radio yet.
+let lastRadioNum = 0;
+let radioNames = { long: "", short: "" };
+try {
+  const saved = JSON.parse(localStorage.getItem("meshApp.radioNode")) || {};
+  lastRadioNum = saved.num >>> 0;
+  radioNames = { long: saved.long || "", short: saved.short || "" };
+  if (lastRadioNum && radioNames.long) nodeNames[lastRadioNum] = radioNames.long;
+} catch {}
+
+function rememberRadio(num, names) {
+  if (num !== lastRadioNum) radioNames = { long: "", short: "" };
+  lastRadioNum = num;
+  if (names) {
+    radioNames = names;
+    nodeNames[num] = names.long;
+    if (mqttReady) announceOnMqtt();   // tell MQTT listeners the new name
+  }
+  try { localStorage.setItem("meshApp.radioNode", JSON.stringify({ num, ...radioNames })); } catch {}
 }
+const mqttSenderNum = () => myNodeNum ?? lastRadioNum;
 const nodeIdText = (num) => "!" + num.toString(16).padStart(8, "0");
 
 // Turn a base64 channel key into the AES key. One byte is shorthand:
@@ -988,10 +988,24 @@ async function meshCrypt(key, packetId, fromNode, bytes) {
 }
 
 // "Hello" → ServiceEnvelope { packet: MeshPacket { from, to, channel, encrypted: Data {...} }, channel_id, gateway_id }
-async function buildMqttText(cfg, key, from, text, id) {
+function buildMqttText(cfg, key, from, text, id) {
+  return buildMqttEnvelope(cfg, key, from, PORT_TEXT_MESSAGE, new TextEncoder().encode(text), id);
+}
+
+// "This is my name": the same announcement radios send now and then, so others show a name, not an ID.
+function buildMqttNodeInfo(cfg, key, from, names, id) {
+  const user = message(
+    stringField(1, nodeIdText(from)),               // User.id
+    stringField(2, names.long),                     // User.long_name
+    stringField(3, names.short)                     // User.short_name
+  );
+  return buildMqttEnvelope(cfg, key, from, PORT_NODEINFO, user, id);
+}
+
+async function buildMqttEnvelope(cfg, key, from, port, payload, id) {
   const data = message(
-    uintField(1, PORT_TEXT_MESSAGE),                // Data.portnum
-    bytesField(2, new TextEncoder().encode(text))   // Data.payload
+    uintField(1, port),                             // Data.portnum
+    bytesField(2, payload)                          // Data.payload
   );
   const packet = message(
     fixed32Field(1, from),                          // MeshPacket.from
@@ -1010,13 +1024,12 @@ async function buildMqttText(cfg, key, from, text, id) {
 }
 
 function connectMqtt() {
-  const cfg = readMqttForm();
-  if (!/^wss?:\/\//i.test(cfg.url)) return log("The MQTT server address must start with wss://.", "err");
-  if (!cfg.root || !cfg.channel) return log("Fill in the MQTT root topic and channel name.", "err");
+  const cfg = mqttSettings();
+  if (!/^wss?:\/\//i.test(cfg.url)) return mqttOff("MQTT_URL at the top of the file must start with wss://.");
   try {
     mqttKeyBytes = expandKey(cfg.key);
   } catch (e) {
-    return log("The MQTT channel key isn't valid: " + e.message, "err");
+    return mqttOff("MQTT_KEY at the top of the file isn't a valid key: " + e.message);
   }
   mqttCfg = cfg;
   mqttFailures = 0;
@@ -1027,7 +1040,16 @@ function disconnectMqtt() {
   closeMqttSocket();
   mqttCfg = null;
   setMqttStatus();
-  log("MQTT disconnected.");
+  log("MQTT off.");
+}
+
+// Turn MQTT off because it can't work, and say why.
+function mqttOff(reason) {
+  closeMqttSocket();
+  mqttCfg = null;
+  saveMqttSwitch(false);
+  setMqttStatus();
+  log(reason, "err");
 }
 
 const mqttTopic = (cfg) => `${cfg.root}/2/e/${cfg.channel}/+`;
@@ -1039,9 +1061,7 @@ function openMqtt() {
   try {
     ws = new WebSocket(cfg.url, "mqtt");
   } catch (e) {
-    mqttCfg = null;
-    setMqttStatus();
-    return log(`Can't use ${cfg.url}: ${e.message}`, "err");
+    return mqttOff(`Can't use ${cfg.url}: ${e.message}`);
   }
   ws.binaryType = "arraybuffer";
   mqttSocket = ws;
@@ -1067,16 +1087,16 @@ function openMqtt() {
         const code = p.body[1];
         if (code !== 0) {
           refused = true;
-          log(`The MQTT server refused the connection: ${MQTT_REFUSED[code] || "error " + code}.`, "err");
-          ws.close();
+          mqttOff(`The MQTT server refused the connection: ${MQTT_REFUSED[code] || "error " + code}.`);
           return;
         }
         mqttReady = true;
         mqttFailures = 0;
         mqttPingTimer = setInterval(() => ws.send(mqttPacket(MQTT_PINGREQ, 0)), MQTT_KEEPALIVE * 500);
-        if ($("mqttRx").checked) ws.send(mqttSubscribe(1, [mqttTopic(cfg)]));
+        ws.send(mqttSubscribe(1, [mqttTopic(cfg)]));
         setMqttStatus();
-        log(`MQTT connected to ${cfg.url}` + ($("mqttRx").checked ? `, listening on ${mqttTopic(cfg)}` : " (send only)"), "ok");
+        log(`MQTT on: connected to ${cfg.url}, listening on ${mqttTopic(cfg)}`, "ok");
+        announceOnMqtt();
       } else if (p.type === MQTT_PUBLISH) {
         handleMqttEnvelope(cfg, mqttKeyBytes, mqttReadPublish(p).payload);
       } else if (p.type === MQTT_SUBACK && p.body.subarray(2).includes(0x80)) {
@@ -1086,13 +1106,9 @@ function openMqtt() {
   };
 
   ws.onclose = () => {
-    if (mqttSocket !== ws) return;               // we closed it on purpose
+    if (mqttSocket !== ws || refused) return;    // we closed it on purpose
     const wasConnected = mqttReady;
     closeMqttSocket();
-    if (refused) {
-      mqttCfg = null;
-      return setMqttStatus();
-    }
     mqttFailures++;
     if (wasConnected) log("Lost the MQTT connection. Reconnecting…", "err");
     else if (mqttFailures === 1) log(`Couldn't reach ${cfg.url}. Trying again every 5 seconds…`, "err");
@@ -1114,7 +1130,6 @@ const MQTT_REFUSED = { 1: "it doesn't speak this MQTT version", 2: "it rejected 
                        3: "it's unavailable right now", 4: "wrong username or password", 5: "not authorized" };
 
 async function handleMqttEnvelope(cfg, key, payload) {
-  if (!$("mqttRx").checked) return;
   let p;
   try {
     p = decode(first(decode(payload), 1) ?? new Uint8Array());   // ServiceEnvelope.packet
@@ -1150,10 +1165,21 @@ async function handleMqttEnvelope(cfg, key, payload) {
   if (added) log(`📩 ${nodeLabel(from)} on MQTT ${cfg.channel}: ${text}`, "in");
 }
 
+async function announceOnMqtt() {
+  const cfg = mqttCfg, from = mqttSenderNum();
+  if (!mqttReady || !from || !radioNames.long) return;
+  try {
+    const envelope = await buildMqttNodeInfo(cfg, mqttKeyBytes, from, radioNames, randomId());
+    mqttSocket?.send(mqttPublish(`${cfg.root}/2/e/${cfg.channel}/${nodeIdText(from)}`, envelope, false));
+  } catch (e) {
+    log("Couldn't announce the radio's name on MQTT: " + e.message, "err");
+  }
+}
+
 async function sendOverMqtt(text, id, entry) {
   const cfg = mqttCfg, key = mqttKeyBytes, from = mqttSenderNum();
   try {
-    if (!from) throw new Error("set a Node ID like !1234abcd in step 1b (connecting a radio fills it in).");
+    if (!from) throw new Error("connect your radio once, so MQTT messages can go out under its node ID.");
     const envelope = await buildMqttText(cfg, key, from, text, id);
     if (!mqttReady) throw new Error("MQTT isn't connected.");
     const topic = `${cfg.root}/2/e/${cfg.channel}/${nodeIdText(from)}`;
@@ -1171,12 +1197,9 @@ async function sendOverMqtt(text, id, entry) {
 }
 
 function setMqttStatus(text) {
-  const on = !!mqttCfg;
-  $("mqttStatus").textContent = mqttReady ? "Connected" : text || "Not connected";
+  $("mqttToggle").checked = !!mqttCfg;
+  $("mqttStatus").textContent = mqttReady ? "On" : mqttCfg ? text || "Connecting…" : "Off";
   $("mqttStatus").classList.toggle("on", mqttReady);
-  $("mqttConnectBtn").disabled = on;
-  $("mqttDisconnectBtn").disabled = !on;
-  for (const id of MQTT_FIELDS) $(id).disabled = on;
   updateSendCard();
 }
 
@@ -1184,8 +1207,9 @@ function renderMqttInfo() {
   let info = "";
   if (mqttReady) {
     const sender = mqttSenderNum();
-    info = `Topic: ${mqttTopic(mqttCfg)}. ` +
-      (sender ? `Sending as ${nodeIdText(sender)}.` : "Set a Node ID to send.");
+    info = `Channel ${mqttCfg.channel}. ` + (sender
+      ? `Sending as ${nodeLabel(sender)}.`
+      : "Connect your radio once, so MQTT messages can go out under its node ID.");
     if (myNodeNum !== null && conversationFor(mqttCfg) === mqttHistoryKey(mqttCfg)) {
       info += ` Your radio has no channel named "${mqttCfg.channel}", so MQTT messages only appear in the Log.`;
     }
@@ -1193,35 +1217,17 @@ function renderMqttInfo() {
   $("mqttInfo").textContent = info;
 }
 
-// The page remembers the step 1b settings in this browser. Empty fields fall back to the settings at the top.
-function saveMqttForm() {
-  const saved = { rx: $("mqttRx").checked, tx: $("mqttTx").checked };
-  for (const id of MQTT_SAVED) saved[id] = $(id).value;
-  try { localStorage.setItem("meshApp.mqttSettings", JSON.stringify(saved)); } catch {}
+// The switch is remembered, so MQTT comes back on by itself next time.
+function saveMqttSwitch(on) {
+  try { localStorage.setItem("meshApp.mqttOn", on ? "1" : ""); } catch {}
 }
 
-function loadMqttForm() {
-  const defaults = { mqttUrl: MQTT_URL, mqttUser: MQTT_USER, mqttPass: MQTT_PASS, mqttRoot: MQTT_ROOT,
-                     mqttChannel: MQTT_CHANNEL, mqttKey: MQTT_KEY, mqttNodeId: "" };
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem("meshApp.mqttSettings")) || {}; } catch {}
-  for (const id of MQTT_SAVED) $(id).value = saved[id] || defaults[id];
-  if (typeof saved.rx === "boolean") $("mqttRx").checked = saved.rx;
-  if (typeof saved.tx === "boolean") $("mqttTx").checked = saved.tx;
-}
-
-loadMqttForm();
-for (const id of MQTT_SAVED) $(id).addEventListener("input", () => { saveMqttForm(); updateSendCard(); });
-$("mqttTx").onchange = () => { saveMqttForm(); updateSendCard(); };
-$("mqttRx").onchange = () => {
-  saveMqttForm();
-  if (mqttReady && $("mqttRx").checked) {
-    mqttSocket.send(mqttSubscribe(1, [mqttTopic(mqttCfg)]));
-    log(`MQTT listening on ${mqttTopic(mqttCfg)}`);
-  }
+$("mqttToggle").onchange = () => {
+  const on = $("mqttToggle").checked;
+  saveMqttSwitch(on);
+  if (on) connectMqtt();
+  else disconnectMqtt();
 };
-$("mqttConnectBtn").onclick = connectMqtt;
-$("mqttDisconnectBtn").onclick = disconnectMqtt;
 
 
 /* =====================================================================
@@ -1253,7 +1259,7 @@ function shownConversation() {
   const c = channels[selectedSlot];
   if (c) return { key: historyKey(c.index), title: `${channelLabel(c)} · slot ${c.index}` };
   if (myNodeNum !== null) return null;
-  const cfg = mqttCfg ?? readMqttForm();
+  const cfg = mqttCfg ?? mqttSettings();
   return { key: mqttHistoryKey(cfg), title: `${cfg.channel} · MQTT` };
 }
 
@@ -1403,6 +1409,10 @@ function logNoBluetooth() {
 }
 
 updateSendCard();
+
+try {
+  if (localStorage.getItem("meshApp.mqttOn")) connectMqtt();   // MQTT was on last time
+} catch {}
 
 if (!navigator.bluetooth) {
   logNoBluetooth();
