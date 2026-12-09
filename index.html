@@ -51,6 +51,7 @@
           border-top: 1px solid var(--border); }
   .vrow:first-child { border-top: none; }
   .vrow .name { font-weight: 600; }
+  .vrow .owner { font-weight: 400; color: var(--muted); }
   .vrow .who { font-size: 12px; color: var(--muted); }
   .vrow .val { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
   .vrow.mine { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 8px; }
@@ -1278,20 +1279,20 @@ $("mqttToggle").onchange = () => {
        "meta":   { "grade": { "node_id": "!d0ed74a1", "timestamp": "..." }, ... } }
    ===================================================================== */
 const CLASS_REFRESH_MS = 10000;
-// The values the class server accepts, in the order they're shown.
+// The values the class server accepts, in the order they're shown, and who sends each one.
 const CLASS_VALUES = {
-  verification_key:    "Verification key",
-  ambient_temperature: "Ambient temperature",
-  ambient_humidity:    "Humidity",
-  barometric_pressure: "Barometric pressure",
-  soil_humidity:       "Soil moisture 1",
-  soil_humidity_2:     "Soil moisture 2",
-  door_open:           "Door",
-  light_level:         "Light level",
-  temperature:         "Temperature",
-  is_at_school:        "At school",
-  air_quality:         "Air quality",
-  grade:               "Grade",
+  verification_key:    { label: "Verification key",    owner: "Christian" },
+  ambient_temperature: { label: "Ambient temperature", owner: "Brandon" },
+  ambient_humidity:    { label: "Humidity",            owner: "Brandon" },
+  barometric_pressure: { label: "Barometric pressure", owner: "Brandon" },
+  soil_humidity:       { label: "Soil moisture 1",     owner: "John" },
+  soil_humidity_2:     { label: "Soil moisture 2",     owner: "Ahmed" },
+  door_open:           { label: "Door",                owner: "Jose" },
+  light_level:         { label: "Light level",         owner: "Ed" },
+  temperature:         { label: "Temperature",         owner: "Ed" },
+  is_at_school:        { label: "At school",           owner: "Vincent" },
+  air_quality:         { label: "Air quality",         owner: "Nick" },
+  grade:               { label: "Grade",               owner: "Jenni" },
 };
 
 async function refreshClassValues() {
@@ -1320,7 +1321,13 @@ function renderClassValues(json) {
     const left = document.createElement("div");
     const name = document.createElement("div");
     name.className = "name";
-    name.textContent = CLASS_VALUES[key] ?? key;
+    name.textContent = CLASS_VALUES[key]?.label ?? key;
+    if (CLASS_VALUES[key]) {
+      const owner = document.createElement("span");
+      owner.className = "owner";
+      owner.textContent = " · " + CLASS_VALUES[key].owner;
+      name.appendChild(owner);
+    }
     const who = document.createElement("div");
     who.className = "who";
     const m = meta[key];
