@@ -46,6 +46,14 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
   .card.locked { opacity: .45; pointer-events: none; }
   label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
+  .code { font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 2px 0 4px; }
+  .vrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 6px;
+          border-top: 1px solid var(--border); }
+  .vrow:first-child { border-top: none; }
+  .vrow .name { font-weight: 600; }
+  .vrow .who { font-size: 12px; color: var(--muted); }
+  .vrow .val { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+  .vrow.mine { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 8px; }
   .switch { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; cursor: pointer; }
   .switch input { appearance: none; flex: none; width: 44px; height: 24px; margin: 0; border-radius: 999px;
                   background: var(--border); position: relative; cursor: pointer; transition: background .15s; }
@@ -147,13 +155,24 @@
 
 <!-- STEP 3: SEND -->
 <section class="card" id="step3">
-  <h2><span class="num">3</span> Send the message</h2>
+  <h2><span class="num">3</span> Send your update</h2>
+  <label for="valueInput" id="valueLabel">Value</label>
+  <select id="valueInput"></select>
   <div class="preview">
     <div class="hint" style="margin:0">Message</div>
-    <div id="messagePreview"></div>
+    <div id="messagePreview" class="code"></div>
     <div class="hint" id="sendTarget"></div>
   </div>
   <button id="sendBtn" class="big">Send</button>
+</section>
+
+<!-- CLASS VALUES -->
+<section class="card" id="valuesCard">
+  <div class="row" style="margin-top:0; justify-content: space-between">
+    <h2 style="margin:0">Class values</h2>
+    <span class="hint" id="valuesStatus" style="margin:0"></span>
+  </div>
+  <div id="valuesList"></div>
 </section>
 
 <!-- LOG -->
@@ -179,7 +198,14 @@
 /* =====================================================================
    STUDENT SETTINGS: start here! Change these and see what happens.
    ===================================================================== */
-const PRESET_MESSAGE     = "Hello from Room 204!";
+// Your update for the class (step 3). It's sent as JSON:
+//   {"node_id": "!radio id", "timestamp": "...", "data_packs": [{"variable": "grade", "value": "A"}]}
+const SENSOR_VARIABLE  = "grade";
+const SENSOR_LABEL     = "Grade";
+const SENSOR_CHOICES   = ["A", "B", "C", "D", "F"];
+// Where the class's latest values can be read (the "Class values" card).
+const CLASS_VALUES_URL = "https://nodered.nicktorstenson.com/sensor-api";
+
 const CLASS_CHANNEL_NAME = "Class204";  // max 11 characters
 const CLASS_CHANNEL_SLOT = 1;           // 1-7 (slot 0 is the radio's primary channel; we leave it alone)
 const CLASS_CHANNEL_KEY  = "";          // optional: a shared base64 key. Anyone who opens this page's
@@ -840,7 +866,19 @@ $("saveChannelBtn").onclick = async () => {
 const MAX_TEXT_BYTES = 233;       // the most text one Meshtastic packet can carry
 let sendCooling = false;
 
-$("messagePreview").textContent = PRESET_MESSAGE;
+$("valueLabel").textContent = SENSOR_LABEL;
+for (const choice of SENSOR_CHOICES) $("valueInput").add(new Option(choice, choice));
+$("valueInput").onchange = updateSendCard;
+
+// The class's message format. node_id is your radio's ID, so everyone can tell who sent it.
+function buildUpdateMessage() {
+  const from = mqttSenderNum();
+  return JSON.stringify({
+    node_id: from ? nodeIdText(from) : "!00000000",
+    timestamp: new Date().toISOString(),
+    data_packs: [{ variable: SENSOR_VARIABLE, value: $("valueInput").value }],
+  });
+}
 
 // The ways of sending that are ready right now.
 function sendPaths() {
@@ -863,6 +901,7 @@ function updateSendCard() {
     : myNodeNum !== null ? "Pick a channel in step 2, or turn on MQTT in step 1b."
     : "Connect a radio in step 1, or turn on MQTT in step 1b.";
   $("sendBtn").disabled = sendCooling || targets.length === 0;
+  $("messagePreview").textContent = buildUpdateMessage();
   renderMqttInfo();
   renderHistory();
 }
@@ -870,7 +909,7 @@ function updateSendCard() {
 $("sendBtn").onclick = async () => {
   const { radio, mqtt } = sendPaths();
   if (!radio && !mqtt) return;
-  const text = PRESET_MESSAGE;
+  const text = buildUpdateMessage();
   const bytes = new TextEncoder().encode(text).length;
   if (bytes > MAX_TEXT_BYTES) return log(`The message is too long (${bytes} of ${MAX_TEXT_BYTES} bytes).`, "err");
 
@@ -894,6 +933,7 @@ $("sendBtn").onclick = async () => {
       : addToHistory(mqttKey, { from: mqttSenderNum(), text, time, mine: true, pid: id, status: "mqtt" });
     await sendOverMqtt(text, id, entry);
   }
+  setTimeout(refreshClassValues, 4000);             // give the class server a moment to take it in
 };
 
 async function sendOverRadio(text, slot, id, entry) {
@@ -1231,6 +1271,84 @@ $("mqttToggle").onchange = () => {
 
 
 /* =====================================================================
+   CLASS VALUES
+   A server collects everyone's updates from the channel and serves the
+   latest ones as JSON:
+     { "values": { "grade": "A", ... },
+       "meta":   { "grade": { "node_id": "!d0ed74a1", "timestamp": "..." }, ... } }
+   ===================================================================== */
+const CLASS_REFRESH_MS = 10000;
+// The values the class server accepts, in the order they're shown.
+const CLASS_VALUES = {
+  verification_key:    "Verification key",
+  ambient_temperature: "Ambient temperature",
+  ambient_humidity:    "Humidity",
+  barometric_pressure: "Barometric pressure",
+  soil_humidity:       "Soil moisture 1",
+  soil_humidity_2:     "Soil moisture 2",
+  door_open:           "Door",
+  light_level:         "Light level",
+  temperature:         "Temperature",
+  is_at_school:        "At school",
+  air_quality:         "Air quality",
+  grade:               "Grade",
+};
+
+async function refreshClassValues() {
+  const status = $("valuesStatus");
+  try {
+    const res = await fetch(CLASS_VALUES_URL, { cache: "no-store" });
+    if (!res.ok) throw new Error(`the class server answered with error ${res.status}`);
+    renderClassValues(await res.json());
+    status.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    status.className = "hint";
+  } catch (e) {
+    // A network failure here can also mean the server doesn't let web pages read it (CORS).
+    status.textContent = e instanceof TypeError ? "Can't reach the class server" : "Not updated: " + e.message;
+    status.className = "hint err";
+  }
+}
+
+function renderClassValues(json) {
+  const values = json?.values ?? {}, meta = json?.meta ?? {};
+  const keys = [...new Set([...Object.keys(CLASS_VALUES), ...Object.keys(values)])];
+  const list = $("valuesList");
+  list.textContent = "";
+  for (const key of keys) {
+    const row = document.createElement("div");
+    row.className = "vrow" + (key === SENSOR_VARIABLE ? " mine" : "");
+    const left = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = CLASS_VALUES[key] ?? key;
+    const who = document.createElement("div");
+    who.className = "who";
+    const m = meta[key];
+    const when = Date.parse(m?.timestamp);
+    who.textContent = !m ? "no update yet" : senderLabel(m.node_id) + (isNaN(when) ? "" : " · " + formatTime(when));
+    left.append(name, who);
+    const val = document.createElement("div");
+    val.className = "val";
+    val.textContent = formatClassValue(key, values[key]);
+    row.append(left, val);
+    list.appendChild(row);
+  }
+}
+
+function formatClassValue(key, v) {
+  if (v === null || v === undefined || v === "") return "—";
+  if (key === "door_open") return v === true || Number(v) === 1 ? "open" : "closed";
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+// "!d0ed74a1" → the node's name if we know it; anything else as it is.
+function senderLabel(id) {
+  return /^![0-9a-f]{8}$/i.test(id ?? "") ? nodeLabel(parseInt(id.slice(1), 16)) : String(id ?? "?");
+}
+
+
+/* =====================================================================
    MESSAGE HISTORY (the right-hand column)
    The radio doesn't keep old messages for us, so the page saves every
    message it sends or receives in the browser's localStorage. Each
@@ -1413,6 +1531,10 @@ updateSendCard();
 try {
   if (localStorage.getItem("meshApp.mqttOn")) connectMqtt();   // MQTT was on last time
 } catch {}
+
+renderClassValues({});
+refreshClassValues();
+setInterval(refreshClassValues, CLASS_REFRESH_MS);
 
 if (!navigator.bluetooth) {
   logNoBluetooth();
