@@ -16,16 +16,22 @@
             --ok: #4ade80; --err: #f87171; --warn: #fbbf24; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 1100px; padding: 16px 16px 40px; background: var(--bg); color: var(--text);
-         font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  /* Two columns on wide screens (steps on the left, messages on the right); one column on phones. */
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+  body { margin: 0 auto; max-width: 1500px; padding: 12px 16px 24px; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  /* Laptops and up: three columns that fill the window (controls | class values | messages), each scrolling on its own.
+     Narrower screens: one column. */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 12px; }
+  .col { display: flex; flex-direction: column; min-width: 0; }
   #historyList { display: flex; flex-direction: column; gap: 8px; min-height: 200px; max-height: 70vh; overflow-y: auto;
                  padding: 4px 2px; }
-  @media (min-width: 900px) {
-    .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-    #historyCard { position: sticky; top: 16px; }
-    #historyList { height: calc(100vh - 150px); max-height: none; }
+  @media (min-width: 1000px) {
+    body { height: 100vh; display: flex; flex-direction: column; padding-bottom: 12px; }
+    .layout { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1.1fr); }
+    .col { min-height: 0; overflow-y: auto; }
+    .col > .card:last-child { margin-bottom: 0; }
+    .fill { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    #valuesList { overflow-y: auto; min-height: 0; }
+    #historyList { flex: 1; min-height: 0; max-height: none; }
   }
   .msg { max-width: 85%; align-self: flex-start; background: var(--bg); border: 1px solid var(--border);
          border-radius: 12px 12px 12px 4px; padding: 8px 10px; }
@@ -36,26 +42,29 @@
   .msg.mine .meta { text-align: right; }
   .msg .status.ok { color: var(--ok); } .msg .status.err { color: var(--err); }
   .empty { color: var(--muted); font-size: 14px; text-align: center; margin: auto; padding: 24px 8px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 17px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h1 { font-size: 19px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
   .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
          background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 700; }
   .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--border); color: var(--muted); white-space: nowrap; }
   .pill.on { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .head h2 { margin: 0; }
   .card.locked { opacity: .45; pointer-events: none; }
   label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
   .code { font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 2px 0 4px; }
-  .vrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 6px;
+  .vrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 6px;
           border-top: 1px solid var(--border); }
   .vrow:first-child { border-top: none; }
   .vrow .name { font-weight: 600; }
   .vrow .owner { font-weight: 400; color: var(--muted); }
-  .vrow .who { font-size: 12px; color: var(--muted); }
+  .vrow .name { font-size: 14px; }
+  .vrow .who { font-size: 11px; color: var(--muted); }
   .vrow .val { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
   .vrow.mine { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 8px; }
-  .switch { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; cursor: pointer; }
+  .switch { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; cursor: pointer; }
   .switch input { appearance: none; flex: none; width: 44px; height: 24px; margin: 0; border-radius: 999px;
                   background: var(--border); position: relative; cursor: pointer; transition: background .15s; }
   .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
@@ -63,23 +72,22 @@
   .switch input:checked { background: var(--accent); }
   .switch input:checked::after { transform: translateX(20px); }
   .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  input[type=text], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+  input[type=text], select { width: 100%; font: inherit; padding: 8px; border-radius: 8px;
          border: 1px solid var(--border); background: var(--bg); color: var(--text); }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
-  button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: none;
+  button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: none;
            background: var(--accent); color: var(--accent-text); cursor: pointer; }
   button:disabled { opacity: .4; cursor: default; }
   button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
-  button.big { width: 100%; padding: 14px; font-size: 17px; }
   .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
   .warn { color: var(--warn); font-size: 13px; margin: 8px 0 0; }
-  .channel { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--border);
+  .channel { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--border);
              border-radius: 8px; margin-top: 8px; cursor: pointer; }
   .channel input { width: 18px; height: 18px; margin: 0; }
-  .channel .meta { font-size: 12px; color: var(--muted); }
-  .preview { background: var(--bg); border: 1px dashed var(--border); border-radius: 8px; padding: 10px; margin: 8px 0 12px; }
-  details summary { cursor: pointer; font-weight: 600; margin-top: 12px; }
+  .channel .meta { font-size: 12px; color: var(--muted); margin-left: auto; }
+  details summary { cursor: pointer; font-weight: 600; font-size: 14px; margin-top: 8px; }
+  .card > details:first-child > summary { margin-top: 0; }
   pre#log { margin: 8px 0 0; max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
             font-family: ui-monospace, Menlo, Consolas, monospace; }
   .err { color: var(--err); } .ok { color: var(--ok); } .in { color: var(--accent); }
@@ -93,55 +101,49 @@
 </header>
 
 <div class="layout">
-<main>
+<main class="col">
 
-<!-- STEP 1: CONNECT -->
+<!-- STEP 1: CONNECT (radio over Bluetooth, and MQTT over the internet) -->
 <section class="card" id="step1">
-  <h2><span class="num">1</span> Connect to your radio</h2>
-  <div class="row">
-    <button id="connectBtn">Connect</button>
-    <button id="disconnectBtn" class="ghost" disabled>Disconnect</button>
+  <div class="head">
+    <h2><span class="num">1</span> Connect</h2>
+    <div class="row" style="margin:0">
+      <button id="connectBtn">Connect</button>
+      <button id="disconnectBtn" class="ghost" disabled>Disconnect</button>
+    </div>
   </div>
+  <label class="switch"><input id="mqttToggle" type="checkbox" role="switch"> MQTT (internet)
+    <span id="mqttStatus" class="pill" style="margin-left:auto">Off</span></label>
+  <p class="warn" id="mqttInfo" hidden></p>
   <details>
     <summary>Radio not in the list?</summary>
-    <p class="hint">A radio stops showing up while it's connected to something else. Check that:</p>
     <ul class="hint">
-      <li>the Meshtastic app on every phone nearby is closed or disconnected from it</li>
-      <li>no other app on this computer or phone is connected to it (being paired in Bluetooth settings is fine)</li>
-      <li>the radio is on, and Bluetooth is enabled in its settings (on some radios, turning on Wi-Fi turns Bluetooth off)</li>
+      <li>Close the official Meshtastic app. A radio allows only one Bluetooth connection.</li>
+      <li>Make sure the radio is on with Bluetooth enabled (on some radios Wi-Fi turns it off).</li>
+      <li>If asked for a PIN, use the one on the radio's screen.</li>
     </ul>
-    <p class="hint">Still missing? Some radios don't announce themselves as Meshtastic. List every Bluetooth
-      device and look for a name like <b>Meshtastic_1a2b</b>:</p>
     <div class="row"><button id="showAllBtn" class="ghost">Show all Bluetooth devices</button></div>
   </details>
-  <p class="hint">After you connect once, this page remembers the radio and connects by itself next time it's on and nearby.</p>
-  <p class="hint">Close the official Meshtastic app first, because a radio only allows one Bluetooth connection at a time.
-    If your phone asks for a PIN, use the one shown on the radio's screen.</p>
-  <p class="hint" id="radioInfo"></p>
-</section>
-
-<!-- STEP 1b: MQTT -->
-<section class="card" id="mqttCard">
-  <h2><span class="num">1b</span> MQTT <span id="mqttStatus" class="pill" style="margin-left:auto">Off</span></h2>
-  <label class="switch"><input id="mqttToggle" type="checkbox" role="switch"> Also send and receive over the internet</label>
-  <p class="hint">Messages go out under your radio's node ID, so a message sent both ways counts as one.
-    Radios with an internet connection on the same channel pass them on to the mesh.</p>
-  <p class="hint" id="mqttInfo"></p>
 </section>
 
 <!-- STEP 2: CHANNEL -->
 <section class="card locked" id="step2">
-  <h2><span class="num">2</span> Choose a channel</h2>
+  <h2><span class="num">2</span> Channel</h2>
   <div id="channelList"></div>
-  <p class="warn" id="publicWarning" hidden>⚠️ This channel uses the default public key, so anyone nearby with a Meshtastic radio can read it.</p>
+  <p class="hint" id="channelHint" hidden></p>
+  <details id="otherChannels" hidden>
+    <summary id="otherSummary">Other channels</summary>
+    <div id="otherList"></div>
+  </details>
+  <p class="warn" id="publicWarning" hidden>⚠️ Public channel: anyone nearby can read it.</p>
 
   <details id="setupBox">
-    <summary>Set up a private class channel on this radio</summary>
-    <label for="slotInput">Slot (1–7)</label>
+    <summary>Add the class channel to this radio</summary>
+    <label for="slotInput">Slot</label>
     <select id="slotInput"></select>
-    <label for="nameInput">Channel name (max 11 characters)</label>
+    <label for="nameInput">Name</label>
     <input id="nameInput" type="text" maxlength="11" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <label for="keyInput">Key (base64; everyone in class must use the same one)</label>
+    <label for="keyInput">Key</label>
     <div class="row" style="margin-top:0">
       <input id="keyInput" class="grow" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
       <button id="genKeyBtn" class="ghost" type="button">Generate</button>
@@ -149,50 +151,56 @@
     <div class="row">
       <button id="saveChannelBtn">Save to radio</button>
     </div>
-    <p class="hint">Only one person should click Generate. Share that key with everyone else, and they should paste it in.
-      Radios can only read each other's messages if the channel name and key match exactly.</p>
   </details>
 </section>
 
 <!-- STEP 3: SEND -->
 <section class="card" id="step3">
-  <h2><span class="num">3</span> Send your update</h2>
-  <label for="valueInput" id="valueLabel">Value</label>
-  <select id="valueInput"></select>
-  <div class="preview">
-    <div class="hint" style="margin:0">Message</div>
+  <h2><span class="num">3</span> Send</h2>
+  <div class="row" style="margin:0">
+    <label for="valueInput" id="valueLabel" style="margin:0">Value</label>
+    <select id="valueInput" class="grow"></select>
+    <button id="sendBtn">Send</button>
+  </div>
+  <p class="hint" id="sendTarget"></p>
+  <details>
+    <summary>Message</summary>
     <div id="messagePreview" class="code"></div>
-    <div class="hint" id="sendTarget"></div>
-  </div>
-  <button id="sendBtn" class="big">Send</button>
-</section>
-
-<!-- CLASS VALUES -->
-<section class="card" id="valuesCard">
-  <div class="row" style="margin-top:0; justify-content: space-between">
-    <h2 style="margin:0">Class values</h2>
-    <span class="hint" id="valuesStatus" style="margin:0"></span>
-  </div>
-  <div id="valuesList"></div>
+  </details>
 </section>
 
 <!-- LOG -->
 <section class="card">
-  <div class="row" style="margin-top:0; justify-content: space-between">
-    <h2 style="margin:0">Log</h2>
-    <button class="ghost" id="clearBtn" style="padding:6px 12px">Clear</button>
-  </div>
-  <pre id="log"></pre>
+  <details>
+    <summary>Log</summary>
+    <pre id="log"></pre>
+    <div class="row"><button class="ghost" id="clearBtn" style="padding:4px 12px">Clear</button></div>
+  </details>
 </section>
 
 </main>
 
+<!-- CLASS VALUES (middle column) -->
+<div class="col">
+<section class="card fill" id="valuesCard">
+  <div class="head">
+    <h2>Class values</h2>
+    <span class="hint" id="valuesStatus" style="margin:0"></span>
+  </div>
+  <div id="valuesList"></div>
+</section>
+</div>
+
 <!-- MESSAGE HISTORY (right column) -->
-<aside class="card" id="historyCard">
-  <h2 style="margin-bottom:2px">Messages</h2>
-  <p class="hint" id="historyChannel" style="margin:0 0 8px"></p>
+<div class="col">
+<aside class="card fill" id="historyCard">
+  <div class="head">
+    <h2>Messages</h2>
+    <span class="hint" id="historyChannel" style="margin:0"></span>
+  </div>
   <div id="historyList"></div>
 </aside>
+</div>
 </div>
 
 <script>
@@ -207,10 +215,11 @@ const SENSOR_CHOICES   = ["A", "B", "C", "D", "F"];
 // Where the class's latest values can be read (the "Class values" card).
 const CLASS_VALUES_URL = "https://nodered.nicktorstenson.com/sensor-api";
 
-const CLASS_CHANNEL_NAME = "Class204";  // max 11 characters
-const CLASS_CHANNEL_SLOT = 1;           // 1-7 (slot 0 is the radio's primary channel; we leave it alone)
-const CLASS_CHANNEL_KEY  = "";          // optional: a shared base64 key. Anyone who opens this page's
-                                        // source can see it, so don't use it for anything secret.
+// The class channel: picked automatically when a radio connects, and used for MQTT.
+const CLASS_CHANNEL_NAME = "SENG3240";  // max 11 characters
+const CLASS_CHANNEL_SLOT = 1;           // where to save it on a radio that doesn't have it yet (1-7)
+const CLASS_CHANNEL_KEY  = "/lUmI6wPrYPjwzvhaUgip7yiVLI939xy4tAcXwGlANQ=";   // shared base64 key. Anyone who
+                                        // opens this page's source can see it, so don't use it for anything secret.
 
 // MQTT (step 1b). Web pages can only reach MQTT servers that have a wss:// (secure WebSocket) address.
 // The default Meshtastic server (mqtt.meshtastic.org) doesn't, so this goes through a WebSocket bridge to it.
@@ -218,8 +227,8 @@ const MQTT_URL      = "wss://jolly-star-7fed.chrisivongxay.workers.dev/mqtt";
 const MQTT_USER     = "meshdev";        // the public Meshtastic server's shared login
 const MQTT_PASS     = "large4cats";
 const MQTT_ROOT     = "msh/US";         // start of every topic; radios use msh/<region>
-const MQTT_CHANNEL  = "SENG3240";       // channel name, max 11 characters
-const MQTT_KEY      = "/lUmI6wPrYPjwzvhaUgip7yiVLI939xy4tAcXwGlANQ=";   // the class channel's key ("AQ==" = public default)
+const MQTT_CHANNEL  = CLASS_CHANNEL_NAME;
+const MQTT_KEY      = CLASS_CHANNEL_KEY;
 
 
 /* =====================================================================
@@ -608,10 +617,9 @@ function resetState() {
   setStatus("Not connected");
   $("connectBtn").disabled = false;
   $("disconnectBtn").disabled = true;
-  $("radioInfo").textContent = "";
-  $("channelList").textContent = "";
+  $("status").title = "";
   $("step2").classList.add("locked");
-  updateSendCard();
+  renderChannels();
 }
 
 // The startup handshake: ask for config, then read until the radio says "config complete".
@@ -683,7 +691,7 @@ function handleFromRadio(bytes) {
   if (f[3]) {                                       // FromRadio.my_info
     myNodeNum = first(decode(f[3][0]), 1);          // MyNodeInfo.my_node_num
     const radioId = "!" + myNodeNum.toString(16).padStart(8, "0");
-    $("radioInfo").textContent = "Radio ID: " + radioId;
+    $("status").title = "Radio ID: " + radioId;
     rememberRadio(myNodeNum);                       // MQTT messages go out under this ID, even without the radio
   }
   if (f[4]) {                                       // FromRadio.node_info (the radio sends its own at startup)
@@ -776,21 +784,38 @@ const ROUTING_ERRORS = {
    ===================================================================== */
 function describeKey(len) {
   if (len === 0) return "no encryption";
-  if (len === 1) return "default key (public)";
-  return `private key (AES-${len * 8})`;
+  if (len === 1) return "public";
+  return `private (AES-${len * 8})`;
 }
 
+// With the class channel on the radio, only it is shown; the rest fold away under "Other channels".
+// Without it, every channel is shown, along with the form to add it.
 function renderChannels() {
-  const list = $("channelList");
-  list.textContent = "";
   const active = channels.filter(c => c && c.role !== 0);
+  const classCh = active.find(c => c.name === CLASS_CHANNEL_NAME);
 
   if (selectedSlot === null || !active.some(c => c.index === selectedSlot)) {
-    // Prefer a secondary channel (likely your class channel); fall back to the primary.
-    selectedSlot = (active.find(c => c.role === 2) ?? active[0])?.index ?? null;
+    // Prefer the class channel, then any secondary channel, then the primary.
+    selectedSlot = (classCh ?? active.find(c => c.role === 2) ?? active[0])?.index ?? null;
   }
 
-  for (const c of active) {
+  const shown = classCh ? [classCh] : active;
+  const others = classCh ? active.filter(c => c !== classCh) : [];
+  fillChannelList($("channelList"), shown);
+  fillChannelList($("otherList"), others);
+  $("otherChannels").hidden = others.length === 0;
+  $("otherSummary").textContent = `Other channels (${others.length})`;
+  if (others.some(c => c.index === selectedSlot)) $("otherChannels").open = true;
+
+  $("setupBox").hidden = !!classCh;
+  $("channelHint").hidden = !!classCh || myNodeNum === null;
+  $("channelHint").textContent = `No ${CLASS_CHANNEL_NAME} channel on this radio yet. Add it below.`;
+  updateSendCard();
+}
+
+function fillChannelList(list, chans) {
+  list.textContent = "";
+  for (const c of chans) {
     const row = document.createElement("label");
     row.className = "channel";
     const radio = document.createElement("input");
@@ -803,12 +828,11 @@ function renderChannels() {
     name.textContent = channelLabel(c);
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `Slot ${c.index} · ${c.role === 1 ? "primary" : "secondary"} · ${describeKey(c.pskLength)}`;
+    meta.textContent = `slot ${c.index} · ${describeKey(c.pskLength)}`;
     text.append(name, meta);
     row.append(radio, text);
     list.appendChild(row);
   }
-  updateSendCard();
 }
 
 // Fill the setup form with the settings from the top of the file.
@@ -894,13 +918,11 @@ function updateSendCard() {
   const { radio, mqtt } = sendPaths();
   $("publicWarning").hidden = !(c && c.pskLength <= 1);
 
-  const targets = [];
-  if (radio) targets.push(`${channelLabel(radio)} (slot ${radio.index})`);
-  if (mqtt) targets.push(`${mqttCfg.channel} on MQTT`);
-  $("sendTarget").textContent = targets.length ? "To: " + targets.join(" + ")
-    : mqttReady ? "Connect your radio once, so MQTT messages can go out under its node ID."
-    : myNodeNum !== null ? "Pick a channel in step 2, or turn on MQTT in step 1b."
-    : "Connect a radio in step 1, or turn on MQTT in step 1b.";
+  const targets = [radio && "radio", mqtt && "MQTT"].filter(Boolean);
+  const names = [...new Set([radio && channelLabel(radio), mqtt && mqttCfg.channel].filter(Boolean))];
+  $("sendTarget").textContent = targets.length ? `To ${names.join(" / ")} by ${targets.join(" + ")}`
+    : mqttReady ? "Connect your radio once so MQTT can send under its ID."
+    : myNodeNum !== null ? "Pick a channel." : "Connect a radio or turn on MQTT.";
   $("sendBtn").disabled = sendCooling || targets.length === 0;
   $("messagePreview").textContent = buildUpdateMessage();
   renderMqttInfo();
@@ -1248,14 +1270,13 @@ function renderMqttInfo() {
   let info = "";
   if (mqttReady) {
     const sender = mqttSenderNum();
-    info = `Channel ${mqttCfg.channel}. ` + (sender
-      ? `Sending as ${nodeLabel(sender)}.`
-      : "Connect your radio once, so MQTT messages can go out under its node ID.");
-    if (myNodeNum !== null && conversationFor(mqttCfg) === mqttHistoryKey(mqttCfg)) {
-      info += ` Your radio has no channel named "${mqttCfg.channel}", so MQTT messages only appear in the Log.`;
+    if (!sender) info = "Connect your radio once so MQTT can send under its ID.";
+    else if (myNodeNum !== null && conversationFor(mqttCfg) === mqttHistoryKey(mqttCfg)) {
+      info = `Your radio has no ${mqttCfg.channel} channel, so MQTT messages only appear in the Log.`;
     }
   }
   $("mqttInfo").textContent = info;
+  $("mqttInfo").hidden = !info;
 }
 
 // The switch is remembered, so MQTT comes back on by itself next time.
@@ -1455,7 +1476,7 @@ function renderHistory() {
 
   const list = loadHistory(conv.key);
   if (list.length === 0) {
-    return empty("No messages on this channel yet. Messages you send or receive while this page is open show up here.");
+    return empty("No messages yet.");
   }
 
   for (const m of list) {
