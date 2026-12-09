@@ -46,7 +46,12 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
   .card.locked { opacity: .45; pointer-events: none; }
   label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
-  input[type=text], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+  .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
+  @media (max-width: 500px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+  .checks { display: flex; gap: 20px; margin-top: 12px; }
+  .checks label { display: flex; align-items: center; gap: 6px; margin: 0; }
+  .checks input { width: 18px; height: 18px; margin: 0; }
+  input[type=text], input[type=password], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
          border: 1px solid var(--border); background: var(--bg); color: var(--text); }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
@@ -103,6 +108,33 @@
   <p class="hint" id="radioInfo"></p>
 </section>
 
+<!-- STEP 1b: MQTT -->
+<section class="card" id="mqttCard">
+  <h2><span class="num">1b</span> MQTT (optional) <span id="mqttStatus" class="pill" style="margin-left:auto">Not connected</span></h2>
+  <p class="hint" style="margin-top:0">MQTT carries messages over the internet, so this page can reach a channel even
+    without a radio nearby. Radios with an internet connection that share the channel (same name and key) pass the
+    messages on to the mesh. Messages go out under your radio's node ID, so a message sent both ways counts as one.</p>
+  <div class="fields">
+    <div><label for="mqttNodeId">Node ID</label><input id="mqttNodeId" type="text" placeholder="!1234abcd" autocomplete="off" spellcheck="false"></div>
+    <div></div>
+    <div><label for="mqttUrl">Server (wss://)</label><input id="mqttUrl" type="text" autocomplete="off" spellcheck="false"></div>
+    <div><label for="mqttRoot">Root topic</label><input id="mqttRoot" type="text" autocomplete="off" spellcheck="false"></div>
+    <div><label for="mqttUser">Username</label><input id="mqttUser" type="text" autocomplete="off" spellcheck="false"></div>
+    <div><label for="mqttPass">Password</label><input id="mqttPass" type="password" autocomplete="off"></div>
+    <div><label for="mqttChannel">Channel name</label><input id="mqttChannel" type="text" autocomplete="off" spellcheck="false"></div>
+    <div><label for="mqttKey">Channel key (base64)</label><input id="mqttKey" type="text" autocomplete="off" spellcheck="false"></div>
+  </div>
+  <div class="checks">
+    <label><input id="mqttRx" type="checkbox" checked> Receive</label>
+    <label><input id="mqttTx" type="checkbox" checked> Send</label>
+  </div>
+  <div class="row">
+    <button id="mqttConnectBtn">Connect MQTT</button>
+    <button id="mqttDisconnectBtn" class="ghost" disabled>Disconnect</button>
+  </div>
+  <p class="hint" id="mqttInfo"></p>
+</section>
+
 <!-- STEP 2: CHANNEL -->
 <section class="card locked" id="step2">
   <h2><span class="num">2</span> Choose a channel</h2>
@@ -129,7 +161,7 @@
 </section>
 
 <!-- STEP 3: SEND -->
-<section class="card locked" id="step3">
+<section class="card" id="step3">
   <h2><span class="num">3</span> Send the message</h2>
   <div class="preview">
     <div class="hint" style="margin:0">Message</div>
@@ -167,6 +199,16 @@ const CLASS_CHANNEL_NAME = "Class204";  // max 11 characters
 const CLASS_CHANNEL_SLOT = 1;           // 1-7 (slot 0 is the radio's primary channel; we leave it alone)
 const CLASS_CHANNEL_KEY  = "";          // optional: a shared base64 key. Anyone who opens this page's
                                         // source can see it, so don't use it for anything secret.
+
+// MQTT (step 1b). Web pages can only reach MQTT servers that have a wss:// (secure WebSocket) address.
+// The default Meshtastic server (mqtt.meshtastic.org) doesn't, so this goes through a WebSocket bridge to it.
+const MQTT_URL      = "wss://jolly-star-7fed.chrisivongxay.workers.dev/mqtt";
+const MQTT_USER     = "meshdev";        // the public Meshtastic server's shared login
+const MQTT_PASS     = "large4cats";
+const MQTT_ROOT     = "msh/US";         // start of every topic; radios use msh/<region>
+const MQTT_CHANNEL  = "SENG3240";       // channel name, max 11 characters
+const MQTT_KEY      = "/lUmI6wPrYPjwzvhaUgip7yiVLI939xy4tAcXwGlANQ=";   // the class channel's key ("AQ==" = public default)
+// The page remembers what you type in step 1b. To go back to a value set here, empty that field and reload.
 
 
 /* =====================================================================
@@ -282,18 +324,25 @@ function buildWantConfig(nonce) {
   return message(uintField(3, nonce));             // ToRadio.want_config_id
 }
 
-// Save a channel to our own radio: an AdminMessage sent to ourselves.
-function buildSetChannel(myNodeNum, slot, name, psk, id) {
-  const settings = message(
+function buildChannelSettings(name, psk) {
+  return message(
     bytesField(2, psk),                            // ChannelSettings.psk (the key)
     stringField(3, name)                           // ChannelSettings.name
   );
+}
+
+// Save a channel to our own radio.
+function buildSetChannel(myNodeNum, slot, settings, role, id) {
   const channel = message(
     uintField(1, slot),                            // Channel.index
     bytesField(2, settings),                       // Channel.settings
-    uintField(3, ROLE_SECONDARY)                   // Channel.role
+    uintField(3, role)                             // Channel.role
   );
-  const admin = message(bytesField(33, channel));  // AdminMessage.set_channel
+  return buildAdmin(myNodeNum, message(bytesField(33, channel)), id);   // AdminMessage.set_channel
+}
+
+// Settings changes are AdminMessages that our radio sends to itself.
+function buildAdmin(myNodeNum, admin, id) {
   const data = message(
     uintField(1, PORT_ADMIN),                      // Data.portnum
     bytesField(2, admin),                          // Data.payload
@@ -309,6 +358,71 @@ function buildSetChannel(myNodeNum, slot, name, psk, id) {
   return message(bytesField(1, packet));           // ToRadio.packet
 }
 /* PROTO-END */
+
+
+/* =====================================================================
+   MQTT PACKETS
+   MQTT is how programs on the internet pass messages through a server
+   (a "broker"): you SUBSCRIBE to topics, and PUBLISH messages to a topic.
+   Every MQTT packet is
+     [type × 16 + flags] [length of the rest] [the rest]
+   The length uses the same 7-bits-per-byte trick as protobuf varints.
+   Text inside a packet is written as [2-byte length] [the text].
+   ===================================================================== */
+const MQTT_CONNECT = 1, MQTT_CONNACK = 2, MQTT_PUBLISH = 3, MQTT_SUBSCRIBE = 8, MQTT_SUBACK = 9, MQTT_PINGREQ = 12;
+
+function mqttText(text) {
+  const bytes = new TextEncoder().encode(text);
+  return [bytes.length >> 8, bytes.length & 0xff, ...bytes];
+}
+
+function mqttPacket(type, flags, ...parts) {
+  const rest = parts.flat();
+  return Uint8Array.from([type * 16 + flags, ...varint(rest.length), ...rest]);
+}
+
+function mqttConnect(clientId, username, password, keepAliveSeconds) {
+  let flags = 0x02;                                // "clean session": start fresh every time
+  if (username) flags |= 0x80;
+  if (username && password) flags |= 0x40;         // MQTT only allows a password together with a username
+  return mqttPacket(MQTT_CONNECT, 0,
+    mqttText("MQTT"), 4,                           // protocol name and version (4 = MQTT 3.1.1)
+    flags, keepAliveSeconds >> 8, keepAliveSeconds & 0xff,
+    mqttText(clientId),
+    username ? mqttText(username) : [],
+    username && password ? mqttText(password) : []);
+}
+
+// "+" in a topic matches any one level, so "msh/2/e/Class204/+" means "from every radio on Class204".
+function mqttSubscribe(packetId, topics) {
+  return mqttPacket(MQTT_SUBSCRIBE, 2, packetId >> 8, packetId & 0xff,
+    ...topics.map(t => [...mqttText(t), 0]));      // 0 = "at most once" delivery (QoS 0)
+}
+
+function mqttPublish(topic, payload, retained) {
+  return mqttPacket(MQTT_PUBLISH, retained ? 1 : 0, mqttText(topic), [...payload]);
+}
+
+// Take one whole packet off the front of `buf`, or return null if it hasn't fully arrived yet.
+function mqttTakePacket(buf) {
+  let length = 0, mult = 1, pos = 1, b;
+  do {
+    if (pos >= buf.length) return null;
+    b = buf[pos++];
+    length += (b & 0x7f) * mult;
+    mult *= 128;
+  } while (b & 0x80);
+  if (pos + length > buf.length) return null;
+  return { type: buf[0] >> 4, flags: buf[0] & 15, body: buf.subarray(pos, pos + length), size: pos + length };
+}
+
+function mqttReadPublish(p) {
+  const topicLength = p.body[0] * 256 + p.body[1];
+  const topic = new TextDecoder().decode(p.body.subarray(2, 2 + topicLength));
+  const qos = (p.flags >> 1) & 3;
+  const start = 2 + topicLength + (qos > 0 ? 2 : 0);   // QoS 1 and 2 messages carry a 2-byte packet id
+  return { topic, payload: p.body.slice(start), retained: !!(p.flags & 1) };
+}
 
 
 /* =====================================================================
@@ -486,8 +600,7 @@ function resetState() {
   $("radioInfo").textContent = "";
   $("channelList").textContent = "";
   $("step2").classList.add("locked");
-  $("step3").classList.add("locked");
-  renderHistory();
+  updateSendCard();
 }
 
 // The startup handshake: ask for config, then read until the radio says "config complete".
@@ -516,10 +629,17 @@ async function loadRadioConfig() {
 /* =====================================================================
    TALKING TO THE RADIO
    ===================================================================== */
-async function writeToRadio(bytes) {
-  const c = chars.toRadio;
-  if (c.writeValueWithResponse) return c.writeValueWithResponse(bytes);
-  return c.writeValue(bytes);
+// One write at a time: Bluetooth refuses a write while the previous one is still going,
+// and messages from the internet can arrive while you're sending.
+let writeQueue = Promise.resolve();
+function writeToRadio(bytes) {
+  const write = writeQueue.then(() => {
+    const c = chars.toRadio;
+    if (!c) throw new Error("Not connected to a radio.");
+    return c.writeValueWithResponse ? c.writeValueWithResponse(bytes) : c.writeValue(bytes);
+  });
+  writeQueue = write.catch(() => {});
+  return write;
 }
 
 // Read fromRadio over and over until it comes back empty.
@@ -551,7 +671,12 @@ function handleFromRadio(bytes) {
 
   if (f[3]) {                                       // FromRadio.my_info
     myNodeNum = first(decode(f[3][0]), 1);          // MyNodeInfo.my_node_num
-    $("radioInfo").textContent = "Radio ID: !" + myNodeNum.toString(16).padStart(8, "0");
+    const radioId = "!" + myNodeNum.toString(16).padStart(8, "0");
+    $("radioInfo").textContent = "Radio ID: " + radioId;
+    if (!$("mqttNodeId").value.trim()) {            // MQTT messages go out under the radio's ID
+      $("mqttNodeId").value = radioId;
+      saveMqttForm();
+    }
   }
   if (f[10]) {                                      // FromRadio.channel
     const ch = decode(f[10][0]);
@@ -583,9 +708,12 @@ function handleMeshPacket(p) {
     const slot = first(p, 3) ?? 0;                  // MeshPacket.channel
     const text = new TextDecoder().decode(first(data, 2) ?? new Uint8Array());
     const rxTime = first(p, 7);                     // MeshPacket.rx_time (seconds), when the radio heard it
-    addToHistory(slot, { from: fromNum, fromName: nodeNames[fromNum], text,
-                         time: rxTime ? rxTime * 1000 : Date.now(), mine: false });
-    log(`📩 ${nodeLabel(fromNum)} on slot ${slot}: ${text}`, "in");
+    const viaMqtt = !!first(p, 14);                 // MeshPacket.via_mqtt (came over the internet)
+    const added = recordReceived(historyKey(slot), {
+      from: fromNum, fromName: nodeNames[fromNum], text, time: rxTime ? rxTime * 1000 : Date.now(),
+      pid: first(p, 6) ?? 0,                        // MeshPacket.id
+      source: viaMqtt ? "MQTT" : "LoRa" });
+    if (added) log(`📩 ${nodeLabel(fromNum)} on slot ${slot}${viaMqtt ? " (via MQTT)" : ""}: ${text}`, "in");
   }
 
   // Radios announce their names now and then. Remember them so messages show a name, not just an ID.
@@ -699,8 +827,9 @@ $("saveChannelBtn").onclick = async () => {
 
   try {
     const id = randomId();
+    const settingsBytes = buildChannelSettings(name, psk);
     pending.set(id, { label: `Save channel "${name}" to slot ${slot}` });
-    await writeToRadio(buildSetChannel(myNodeNum, slot, name, psk, id));
+    await writeToRadio(buildSetChannel(myNodeNum, slot, settingsBytes, ROLE_SECONDARY, id));
     channels[slot] = { index: slot, role: ROLE_SECONDARY, name, pskLength: psk.length };
     selectedSlot = slot;
     renderChannels();
@@ -714,47 +843,393 @@ $("saveChannelBtn").onclick = async () => {
 
 /* =====================================================================
    STEP 3: SEND
+   The message goes out every way that's connected: over the radio, and
+   over MQTT (if "Send" is ticked in step 1b). Both copies have the same
+   sender and packet id, so radios treat them as one message.
    ===================================================================== */
+const MAX_TEXT_BYTES = 233;       // the most text one Meshtastic packet can carry
+let sendCooling = false;
+
 $("messagePreview").textContent = PRESET_MESSAGE;
+
+// The ways of sending that are ready right now.
+function sendPaths() {
+  return {
+    radio: channels[selectedSlot] ?? null,
+    mqtt: mqttReady && $("mqttTx").checked,
+  };
+}
 
 function updateSendCard() {
   const c = channels[selectedSlot];
+  const { radio, mqtt } = sendPaths();
   $("publicWarning").hidden = !(c && c.pskLength <= 1);
-  if (c) {
-    $("step3").classList.remove("locked");
-    $("sendTarget").textContent = `To: ${channelLabel(c)} (slot ${c.index})`;
-  } else {
-    $("step3").classList.add("locked");
-    $("sendTarget").textContent = "Pick a channel in step 2.";
-  }
+
+  const targets = [];
+  if (radio) targets.push(`${channelLabel(radio)} (slot ${radio.index})`);
+  if (mqtt) targets.push(`${mqttCfg.channel} on MQTT`);
+  $("sendTarget").textContent = targets.length ? "To: " + targets.join(" + ")
+    : mqttReady ? "Tick \"Send\" in step 1b to send over MQTT, or connect a radio."
+    : myNodeNum !== null ? "Pick a channel in step 2, or connect MQTT in step 1b."
+    : "Connect a radio in step 1, or MQTT in step 1b.";
+  $("sendBtn").disabled = sendCooling || targets.length === 0;
+  renderMqttInfo();
   renderHistory();
 }
 
 $("sendBtn").onclick = async () => {
-  if (selectedSlot === null) return;
-  const btn = $("sendBtn");
-  btn.disabled = true;
-  const entry = addToHistory(selectedSlot, { from: myNodeNum, text: PRESET_MESSAGE, time: Date.now(),
-                                             mine: true, status: "sending" });
+  const { radio, mqtt } = sendPaths();
+  if (!radio && !mqtt) return;
+  const text = PRESET_MESSAGE;
+  const bytes = new TextEncoder().encode(text).length;
+  if (bytes > MAX_TEXT_BYTES) return log(`The message is too long (${bytes} of ${MAX_TEXT_BYTES} bytes).`, "err");
+
+  sendCooling = true;                             // short pause so nobody floods the mesh
+  updateSendCard();
+  setTimeout(() => { sendCooling = false; updateSendCard(); }, 1000);
+
+  const id = randomId();                          // one packet id for both copies
+  const radioKey = radio ? historyKey(radio.index) : null;
+  const mqttKey = mqtt ? conversationFor(mqttCfg) : null;
+  const time = Date.now();
+  let radioEntry = null;
+  if (radio) {
+    radioEntry = addToHistory(radioKey, { from: myNodeNum, text, time, mine: true, pid: id, status: "sending",
+                                          alsoMqtt: mqtt && mqttKey === radioKey });
+    await sendOverRadio(text, radio.index, id, radioEntry);
+  }
+  if (mqtt) {
+    // When the radio and MQTT channel are the same conversation, one bubble covers both copies.
+    const entry = mqttKey === radioKey ? radioEntry
+      : addToHistory(mqttKey, { from: mqttSenderNum(), text, time, mine: true, pid: id, status: "mqtt" });
+    await sendOverMqtt(text, id, entry);
+  }
+};
+
+async function sendOverRadio(text, slot, id, entry) {
   try {
-    const id = randomId();
-    pending.set(id, { label: `"${PRESET_MESSAGE}"`, entry });
-    await writeToRadio(buildTextMessage(PRESET_MESSAGE, selectedSlot, id));
-    log(`📤 Sent on slot ${selectedSlot}: ${PRESET_MESSAGE}`, "ok");
+    pending.set(id, { label: `"${text}"`, entry });
+    await writeToRadio(buildTextMessage(text, slot, id));
+    log(`📤 Sent on slot ${slot}: ${text}`, "ok");
   } catch (e) {
     log("Send failed: " + e.message, "err");
     setHistoryStatus(entry, "err", e.message);
-  } finally {
-    setTimeout(() => (btn.disabled = false), 1000); // short pause so nobody floods the mesh
+  }
+}
+
+
+/* =====================================================================
+   STEP 1b: MQTT
+   Over MQTT the page speaks for your radio: it does what the radio would
+   do, under the radio's node ID. It encrypts each message with the
+   channel key, wraps it in a "ServiceEnvelope", and publishes it to
+     <root>/2/e/<channel>/<node id>
+   Radios with an internet connection on the same channel pass messages
+   between MQTT and the LoRa mesh.
+   ===================================================================== */
+const MQTT_KEEPALIVE = 60;        // seconds; we "ping" the server so it knows we're still here
+const MQTT_FIELDS = ["mqttUrl", "mqttRoot", "mqttUser", "mqttPass", "mqttChannel", "mqttKey"];   // locked while connected
+const MQTT_SAVED = ["mqttNodeId", ...MQTT_FIELDS];
+// Meshtastic's default channel key. A one-byte key like "AQ==" (1) is shorthand for it.
+const DEFAULT_PSK = [0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59, 0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01];
+
+let mqttCfg = null;               // the settings we're connected (or connecting) with; null = MQTT off
+let mqttKeyBytes = null;
+let mqttSocket = null, mqttReady = false, mqttPingTimer = null, mqttRetryTimer = null, mqttFailures = 0;
+
+function readMqttForm() {
+  return {
+    url: $("mqttUrl").value.trim(), user: $("mqttUser").value.trim(), pass: $("mqttPass").value,
+    root: $("mqttRoot").value.trim().replace(/\/+$/, ""), channel: $("mqttChannel").value.trim(),
+    key: $("mqttKey").value.trim(),
+  };
+}
+
+// The node number MQTT messages are sent as: the Node ID field ("!1234abcd"), or 0 if it isn't valid.
+function mqttSenderNum() {
+  const hex = $("mqttNodeId").value.trim().replace(/^(!|0x)/i, "");
+  return /^[0-9a-f]{1,8}$/i.test(hex) ? parseInt(hex, 16) >>> 0 : 0;
+}
+const nodeIdText = (num) => "!" + num.toString(16).padStart(8, "0");
+
+// Turn a base64 channel key into the AES key. One byte is shorthand:
+// 0 = no encryption, 1 = the default key, 2-255 = the default key with its last byte changed.
+function expandKey(b64) {
+  const raw = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+  if (raw.length === 0) return null;
+  if (raw.length === 1) {
+    if (raw[0] === 0) return null;
+    const key = Uint8Array.from(DEFAULT_PSK);
+    key[15] = (key[15] + raw[0] - 1) & 0xff;
+    return key;
+  }
+  if (raw.length !== 16 && raw.length !== 32) throw new Error("it must be 1, 16 or 32 bytes");
+  return raw;
+}
+
+// Over the air, a packet names its channel with one byte: the channel name's bytes and the key's bytes XORed together.
+function channelHash(name, key) {
+  let h = 0;
+  for (const b of new TextEncoder().encode(name)) h ^= b;
+  for (const b of key || []) h ^= b;
+  return h;
+}
+
+// AES-CTR encryption, the same as the radio firmware. The packet id and the sender's node number
+// make sure the same key never scrambles two packets the same way. Encrypting and decrypting are the same step.
+async function meshCrypt(key, packetId, fromNode, bytes) {
+  if (!key) return bytes;
+  const nonce = new Uint8Array(16);
+  const dv = new DataView(nonce.buffer);
+  dv.setUint32(0, packetId >>> 0, true);          // packet id (as a 64-bit little-endian number)
+  dv.setUint32(8, fromNode >>> 0, true);          // sender's node number
+  const k = await crypto.subtle.importKey("raw", key, "AES-CTR", false, ["encrypt"]);
+  return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CTR", counter: nonce, length: 64 }, k, bytes));
+}
+
+// "Hello" → ServiceEnvelope { packet: MeshPacket { from, to, channel, encrypted: Data {...} }, channel_id, gateway_id }
+async function buildMqttText(cfg, key, from, text, id) {
+  const data = message(
+    uintField(1, PORT_TEXT_MESSAGE),                // Data.portnum
+    bytesField(2, new TextEncoder().encode(text))   // Data.payload
+  );
+  const packet = message(
+    fixed32Field(1, from),                          // MeshPacket.from
+    fixed32Field(2, BROADCAST),                     // MeshPacket.to
+    uintField(3, channelHash(cfg.channel, key)),    // MeshPacket.channel (the channel hash)
+    bytesField(5, await meshCrypt(key, id, from, data)),   // MeshPacket.encrypted
+    fixed32Field(6, id),                            // MeshPacket.id
+    uintField(9, HOP_LIMIT),                        // MeshPacket.hop_limit
+    uintField(15, HOP_LIMIT)                        // MeshPacket.hop_start
+  );
+  return message(
+    bytesField(1, packet),                          // ServiceEnvelope.packet
+    stringField(2, cfg.channel),                    // ServiceEnvelope.channel_id
+    stringField(3, nodeIdText(from))                // ServiceEnvelope.gateway_id (who put it on MQTT)
+  );
+}
+
+function connectMqtt() {
+  const cfg = readMqttForm();
+  if (!/^wss?:\/\//i.test(cfg.url)) return log("The MQTT server address must start with wss://.", "err");
+  if (!cfg.root || !cfg.channel) return log("Fill in the MQTT root topic and channel name.", "err");
+  try {
+    mqttKeyBytes = expandKey(cfg.key);
+  } catch (e) {
+    return log("The MQTT channel key isn't valid: " + e.message, "err");
+  }
+  mqttCfg = cfg;
+  mqttFailures = 0;
+  openMqtt();
+}
+
+function disconnectMqtt() {
+  closeMqttSocket();
+  mqttCfg = null;
+  setMqttStatus();
+  log("MQTT disconnected.");
+}
+
+const mqttTopic = (cfg) => `${cfg.root}/2/e/${cfg.channel}/+`;
+
+function openMqtt() {
+  closeMqttSocket();
+  const cfg = mqttCfg;
+  let ws;
+  try {
+    ws = new WebSocket(cfg.url, "mqtt");
+  } catch (e) {
+    mqttCfg = null;
+    setMqttStatus();
+    return log(`Can't use ${cfg.url}: ${e.message}`, "err");
+  }
+  ws.binaryType = "arraybuffer";
+  mqttSocket = ws;
+  let inbox = new Uint8Array(0);
+  let refused = false;
+  setMqttStatus(mqttFailures ? "Reconnecting…" : "Connecting…");
+
+  ws.onopen = () => {
+    const clientId = `meshApp-${randomId().toString(16)}`;
+    ws.send(mqttConnect(clientId, cfg.user, cfg.pass, MQTT_KEEPALIVE));
+  };
+
+  ws.onmessage = (event) => {
+    // A WebSocket message can hold part of an MQTT packet, or several, so collect bytes and cut whole packets off.
+    const joined = new Uint8Array(inbox.length + event.data.byteLength);
+    joined.set(inbox);
+    joined.set(new Uint8Array(event.data), inbox.length);
+    inbox = joined;
+    let p;
+    while ((p = mqttTakePacket(inbox))) {
+      inbox = inbox.slice(p.size);
+      if (p.type === MQTT_CONNACK) {
+        const code = p.body[1];
+        if (code !== 0) {
+          refused = true;
+          log(`The MQTT server refused the connection: ${MQTT_REFUSED[code] || "error " + code}.`, "err");
+          ws.close();
+          return;
+        }
+        mqttReady = true;
+        mqttFailures = 0;
+        mqttPingTimer = setInterval(() => ws.send(mqttPacket(MQTT_PINGREQ, 0)), MQTT_KEEPALIVE * 500);
+        if ($("mqttRx").checked) ws.send(mqttSubscribe(1, [mqttTopic(cfg)]));
+        setMqttStatus();
+        log(`MQTT connected to ${cfg.url}` + ($("mqttRx").checked ? `, listening on ${mqttTopic(cfg)}` : " (send only)"), "ok");
+      } else if (p.type === MQTT_PUBLISH) {
+        handleMqttEnvelope(cfg, mqttKeyBytes, mqttReadPublish(p).payload);
+      } else if (p.type === MQTT_SUBACK && p.body.subarray(2).includes(0x80)) {
+        log("The MQTT server won't send messages on that topic (not allowed for this login).", "err");
+      }
+    }
+  };
+
+  ws.onclose = () => {
+    if (mqttSocket !== ws) return;               // we closed it on purpose
+    const wasConnected = mqttReady;
+    closeMqttSocket();
+    if (refused) {
+      mqttCfg = null;
+      return setMqttStatus();
+    }
+    mqttFailures++;
+    if (wasConnected) log("Lost the MQTT connection. Reconnecting…", "err");
+    else if (mqttFailures === 1) log(`Couldn't reach ${cfg.url}. Trying again every 5 seconds…`, "err");
+    setMqttStatus("Reconnecting…");
+    mqttRetryTimer = setTimeout(openMqtt, 5000);
+  };
+}
+
+function closeMqttSocket() {
+  clearInterval(mqttPingTimer);
+  clearTimeout(mqttRetryTimer);
+  mqttReady = false;
+  const ws = mqttSocket;
+  mqttSocket = null;
+  if (ws && ws.readyState <= WebSocket.OPEN) ws.close();
+}
+
+const MQTT_REFUSED = { 1: "it doesn't speak this MQTT version", 2: "it rejected the client ID",
+                       3: "it's unavailable right now", 4: "wrong username or password", 5: "not authorized" };
+
+async function handleMqttEnvelope(cfg, key, payload) {
+  if (!$("mqttRx").checked) return;
+  let p;
+  try {
+    p = decode(first(decode(payload), 1) ?? new Uint8Array());   // ServiceEnvelope.packet
+  } catch { return; }
+  const from = first(p, 1) ?? 0;                    // MeshPacket.from
+  const id = first(p, 6) ?? 0;                      // MeshPacket.id
+  if (!from || from === mqttSenderNum()) return;    // our own messages coming back
+
+  let data;
+  try {
+    let bytes = first(p, 4);                        // MeshPacket.decoded (sent unencrypted)
+    if (!bytes && first(p, 5)) {                    // MeshPacket.encrypted
+      if (first(p, 3) !== channelHash(cfg.channel, key)) return;   // a different key: we can't read it
+      bytes = await meshCrypt(key, id, from, first(p, 5));
+    }
+    if (!bytes) return;
+    data = decode(bytes);
+  } catch { return; }                               // scrambled: not our key
+  const port = first(data, 1);
+
+  if (port === PORT_NODEINFO) {                     // a node announcing its name
+    const user = decode(first(data, 2) ?? new Uint8Array());
+    const name = user[2] ? new TextDecoder().decode(user[2][0]) : "";   // User.long_name
+    if (name && nodeNames[from] !== name) {
+      nodeNames[from] = name;
+      renderHistory();
+    }
+  }
+  if (port !== PORT_TEXT_MESSAGE) return;
+  const text = new TextDecoder().decode(first(data, 2) ?? new Uint8Array());
+  const added = recordReceived(conversationFor(cfg),
+    { from, fromName: nodeNames[from], text, time: Date.now(), pid: id, source: "MQTT" });
+  if (added) log(`📩 ${nodeLabel(from)} on MQTT ${cfg.channel}: ${text}`, "in");
+}
+
+async function sendOverMqtt(text, id, entry) {
+  const cfg = mqttCfg, key = mqttKeyBytes, from = mqttSenderNum();
+  try {
+    if (!from) throw new Error("set a Node ID like !1234abcd in step 1b (connecting a radio fills it in).");
+    const envelope = await buildMqttText(cfg, key, from, text, id);
+    if (!mqttReady) throw new Error("MQTT isn't connected.");
+    const topic = `${cfg.root}/2/e/${cfg.channel}/${nodeIdText(from)}`;
+    mqttSocket.send(mqttPublish(topic, envelope, false));
+    log(`📤 Sent on MQTT ${topic}: ${text}`, "ok");
+  } catch (e) {
+    log("MQTT send failed: " + e.message, "err");
+    if (entry.status === "mqtt") {
+      setHistoryStatus(entry, "err", e.message);
+    } else {
+      entry.alsoMqtt = false;                       // the radio copy still went out
+      setHistoryStatus(entry, entry.status, entry.error);
+    }
+  }
+}
+
+function setMqttStatus(text) {
+  const on = !!mqttCfg;
+  $("mqttStatus").textContent = mqttReady ? "Connected" : text || "Not connected";
+  $("mqttStatus").classList.toggle("on", mqttReady);
+  $("mqttConnectBtn").disabled = on;
+  $("mqttDisconnectBtn").disabled = !on;
+  for (const id of MQTT_FIELDS) $(id).disabled = on;
+  updateSendCard();
+}
+
+function renderMqttInfo() {
+  let info = "";
+  if (mqttReady) {
+    const sender = mqttSenderNum();
+    info = `Topic: ${mqttTopic(mqttCfg)}. ` +
+      (sender ? `Sending as ${nodeIdText(sender)}.` : "Set a Node ID to send.");
+    if (myNodeNum !== null && conversationFor(mqttCfg) === mqttHistoryKey(mqttCfg)) {
+      info += ` Your radio has no channel named "${mqttCfg.channel}", so MQTT messages only appear in the Log.`;
+    }
+  }
+  $("mqttInfo").textContent = info;
+}
+
+// The page remembers the step 1b settings in this browser. Empty fields fall back to the settings at the top.
+function saveMqttForm() {
+  const saved = { rx: $("mqttRx").checked, tx: $("mqttTx").checked };
+  for (const id of MQTT_SAVED) saved[id] = $(id).value;
+  try { localStorage.setItem("meshApp.mqttSettings", JSON.stringify(saved)); } catch {}
+}
+
+function loadMqttForm() {
+  const defaults = { mqttUrl: MQTT_URL, mqttUser: MQTT_USER, mqttPass: MQTT_PASS, mqttRoot: MQTT_ROOT,
+                     mqttChannel: MQTT_CHANNEL, mqttKey: MQTT_KEY, mqttNodeId: "" };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("meshApp.mqttSettings")) || {}; } catch {}
+  for (const id of MQTT_SAVED) $(id).value = saved[id] || defaults[id];
+  if (typeof saved.rx === "boolean") $("mqttRx").checked = saved.rx;
+  if (typeof saved.tx === "boolean") $("mqttTx").checked = saved.tx;
+}
+
+loadMqttForm();
+for (const id of MQTT_SAVED) $(id).addEventListener("input", () => { saveMqttForm(); updateSendCard(); });
+$("mqttTx").onchange = () => { saveMqttForm(); updateSendCard(); };
+$("mqttRx").onchange = () => {
+  saveMqttForm();
+  if (mqttReady && $("mqttRx").checked) {
+    mqttSocket.send(mqttSubscribe(1, [mqttTopic(mqttCfg)]));
+    log(`MQTT listening on ${mqttTopic(mqttCfg)}`);
   }
 };
+$("mqttConnectBtn").onclick = connectMqtt;
+$("mqttDisconnectBtn").onclick = disconnectMqtt;
 
 
 /* =====================================================================
    MESSAGE HISTORY (the right-hand column)
    The radio doesn't keep old messages for us, so the page saves every
    message it sends or receives in the browser's localStorage. Each
-   radio + channel gets its own list, so it's still there after a reload.
+   radio channel and each MQTT channel gets its own list, so it's still
+   there after a reload.
    ===================================================================== */
 const HISTORY_LIMIT = 200;        // keep the newest 200 messages per channel
 const historyCache = new Map();   // storage key → list of messages
@@ -763,8 +1238,26 @@ function historyKey(slot) {
   return `meshApp.history.${myNodeNum}.${slot}.${channels[slot]?.name ?? ""}`;
 }
 
-function loadHistory(slot) {
-  const key = historyKey(slot);
+function mqttHistoryKey(cfg) {
+  return `meshApp.history.mqtt.${cfg.root}.${cfg.channel}`;
+}
+
+// MQTT messages share a list with the radio channel of the same name, when the radio has one.
+function conversationFor(cfg) {
+  const c = channels.find(c => c && c.role !== 0 && c.name && c.name === cfg.channel);
+  return c ? historyKey(c.index) : mqttHistoryKey(cfg);
+}
+
+// What the Messages column shows: the radio's channel, or with no radio, the MQTT channel.
+function shownConversation() {
+  const c = channels[selectedSlot];
+  if (c) return { key: historyKey(c.index), title: `${channelLabel(c)} · slot ${c.index}` };
+  if (myNodeNum !== null) return null;
+  const cfg = mqttCfg ?? readMqttForm();
+  return { key: mqttHistoryKey(cfg), title: `${cfg.channel} · MQTT` };
+}
+
+function loadHistory(key) {
   if (!historyCache.has(key)) {
     let list = [];
     try { list = JSON.parse(localStorage.getItem(key)) || []; } catch {}
@@ -773,35 +1266,53 @@ function loadHistory(slot) {
   return historyCache.get(key);
 }
 
-function saveHistory(slot) {
-  try { localStorage.setItem(historyKey(slot), JSON.stringify(loadHistory(slot))); } catch {}
+function saveHistory(key) {
+  try { localStorage.setItem(key, JSON.stringify(loadHistory(key))); } catch {}
 }
 
-// entry: { from, fromName, text, time, mine, status, error }
-function addToHistory(slot, entry) {
-  entry.slot = slot;
-  const list = loadHistory(slot);
+// entry: { from, fromName, text, time, mine, pid, status, error, source, alsoMqtt }
+function addToHistory(key, entry) {
+  entry.key = key;
+  const list = loadHistory(key);
   list.push(entry);
   if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
-  saveHistory(slot);
-  if (slot === selectedSlot) renderHistory();
+  saveHistory(key);
+  if (key === shownConversation()?.key) renderHistory();
   return entry;
+}
+
+// A received message can arrive more than once: over LoRa and over MQTT, or from several
+// MQTT gateways. Same sender + same packet id = same message. Returns false for a repeat.
+function recordReceived(key, entry) {
+  const repeat = entry.pid && loadHistory(key).slice(-100)
+    .find(m => m.pid === entry.pid && m.from === entry.from);
+  if (repeat) {
+    if (!repeat.mine && repeat.source !== entry.source && repeat.source !== "LoRa+MQTT") {
+      repeat.source = "LoRa+MQTT";
+      saveHistory(key);
+      if (key === shownConversation()?.key) renderHistory();
+    }
+    return false;
+  }
+  addToHistory(key, { ...entry, mine: false });
+  return true;
 }
 
 function setHistoryStatus(entry, status, error) {
   entry.status = status;
   entry.error = error || undefined;
-  saveHistory(entry.slot);
-  if (entry.slot === selectedSlot) renderHistory();
+  saveHistory(entry.key);
+  if (entry.key === shownConversation()?.key) renderHistory();
 }
 
-const STATUS_TEXT = { sending: "sending…", ok: "✓ delivered", err: "✗ not delivered", unknown: "no delivery report" };
+const STATUS_TEXT = { sending: "sending…", ok: "✓ delivered", err: "✗ not delivered", unknown: "no delivery report",
+                      mqtt: "sent to MQTT" };
 
 function renderHistory() {
   const box = $("historyList");
   box.textContent = "";
-  const c = channels[selectedSlot];
-  $("historyChannel").textContent = c ? `${channelLabel(c)} · slot ${c.index}` : "";
+  const conv = shownConversation();
+  $("historyChannel").textContent = conv?.title ?? "";
 
   const empty = (text) => {
     const p = document.createElement("p");
@@ -809,10 +1320,9 @@ function renderHistory() {
     p.textContent = text;
     box.appendChild(p);
   };
-  if (myNodeNum === null) return empty("Connect to a radio to see messages.");
-  if (!c) return empty("Pick a channel to see its messages.");
+  if (!conv) return empty("Pick a channel to see its messages.");
 
-  const list = loadHistory(c.index);
+  const list = loadHistory(conv.key);
   if (list.length === 0) {
     return empty("No messages on this channel yet. Messages you send or receive while this page is open show up here.");
   }
@@ -822,7 +1332,10 @@ function renderHistory() {
     bubble.className = "msg" + (m.mine ? " mine" : "");
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `${m.mine ? "You" : nodeLabel(m.from, m.fromName)} · ${formatTime(m.time)}`;
+    const where = m.mine ? (m.alsoMqtt ? " · + MQTT" : "")
+      : m.source === "LoRa+MQTT" ? " · LoRa+MQTT"
+      : m.source === "MQTT" || m.viaMqtt ? " · via MQTT" : "";
+    meta.textContent = `${m.mine ? "You" : nodeLabel(m.from, m.fromName)} · ${formatTime(m.time)}${where}`;
     if (m.mine && m.status) {
       // A message still "sending" after 2 minutes never got a delivery report (e.g. the page was reloaded).
       const state = m.status === "sending" && Date.now() - m.time > 120000 ? "unknown" : m.status;
@@ -889,7 +1402,7 @@ function logNoBluetooth() {
   }
 }
 
-renderHistory();
+updateSendCard();
 
 if (!navigator.bluetooth) {
   logNoBluetooth();
